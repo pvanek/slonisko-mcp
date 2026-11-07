@@ -25,7 +25,7 @@ func TestCheckQueryAccepts(t *testing.T) {
 		"-- a comment\nSELECT 1",
 	} {
 		t.Run(sql, func(t *testing.T) {
-			if err := CheckQuery(sql); err != nil {
+			if _, err := CheckQuery(sql); err != nil {
 				t.Errorf("CheckQuery(%q) = %v, want nil", sql, err)
 			}
 		})
@@ -72,7 +72,10 @@ func TestCheckQueryRejects(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.sql, func(t *testing.T) {
-			err := CheckQuery(c.sql)
+			text, err := CheckQuery(c.sql)
+			if text != "" {
+				t.Errorf("CheckQuery(%q) returned text %q with a rejection", c.sql, text)
+			}
 			var r *Rejection
 			if !errors.As(err, &r) {
 				t.Fatalf("CheckQuery(%q) = %v, want a *Rejection", c.sql, err)
@@ -84,5 +87,26 @@ func TestCheckQueryRejects(t *testing.T) {
 				t.Errorf("CheckQuery(%q) gives the agent no hint", c.sql)
 			}
 		})
+	}
+}
+
+func TestCheckQueryStatementText(t *testing.T) {
+	cases := map[string]string{
+		"SELECT 1":                         "SELECT 1\n",
+		"  SELECT 1 ;  ":                   "SELECT 1\n",
+		"select 1;\n-- trailing comment":   "select 1\n",
+		"SELECT 1 -- why not":              "SELECT 1 -- why not\n",
+		"/* lead */ SELECT 'a;b' AS x;":    "/* lead */ SELECT 'a;b' AS x\n",
+		"SELECT 'žluťoučký kůň' AS horse;": "SELECT 'žluťoučký kůň' AS horse\n",
+	}
+	for in, want := range cases {
+		got, err := CheckQuery(in)
+		if err != nil {
+			t.Errorf("CheckQuery(%q): %v", in, err)
+			continue
+		}
+		if got != want {
+			t.Errorf("CheckQuery(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

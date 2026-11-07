@@ -14,28 +14,33 @@ import (
 // CheckQuery accepts sql when it is exactly one SELECT (WITH, VALUES, TABLE
 // and set operations included) that neither writes, locks rows, nor calls a
 // function on the deny list anywhere in it.
-func CheckQuery(sql string) error {
+//
+// It returns the statement's own text, without the semicolon or anything
+// after it, so that it can be put into a larger statement (DECLARE … CURSOR
+// FOR, EXPLAIN) as it is.
+func CheckQuery(sql string) (string, error) {
 	if strings.TrimSpace(sql) == "" {
-		return reject("The query is empty", "Send one SELECT statement")
+		return "", reject("The query is empty", "Send one SELECT statement")
 	}
 
 	tree, err := pg_query.Parse(sql)
 	if err != nil {
-		return reject("The query does not parse: "+err.Error(), "Fix the syntax and send it again")
+		return "", reject("The query does not parse: "+err.Error(), "Fix the syntax and send it again")
 	}
 
 	switch len(tree.Stmts) {
 	case 0:
-		return reject("The query has no statement", "Send one SELECT statement")
+		return "", reject("The query has no statement", "Send one SELECT statement")
 	case 1:
 	default:
-		return reject(fmt.Sprintf("The query has %d statements", len(tree.Stmts)),
+		return "", reject(fmt.Sprintf("The query has %d statements", len(tree.Stmts)),
 			"Send one SELECT statement per call")
 	}
 
-	stmt := tree.Stmts[0].GetStmt()
+	raw := tree.Stmts[0]
+	stmt := raw.GetStmt()
 	if stmt.GetSelectStmt() == nil {
-		return reject("Only SELECT is allowed, not "+statementKind(stmt),
+		return "", reject("Only SELECT is allowed, not "+statementKind(stmt),
 			"This server is read-only: rewrite it as a SELECT")
 	}
 
@@ -45,9 +50,22 @@ func CheckQuery(sql string) error {
 		return rejection == nil
 	})
 	if rejection != nil {
-		return rejection
+		return "", rejection
 	}
-	return nil
+	return statementText(sql, raw), nil
+}
+
+// statementText cuts the statement out of the input by the parser's byte
+// offsets; a length of 0 means it runs to the end. A comment that ends the
+// text may be a line comment, so the text gets a newline after it: whatever
+// a caller puts after the statement must not end up commented out.
+func statementText(sql string, raw *pg_query.RawStmt) string {
+	start := int(raw.StmtLocation)
+	end := len(sql)
+	if raw.StmtLen > 0 {
+		end = start + int(raw.StmtLen)
+	}
+	return strings.TrimSpace(sql[start:end]) + "\n"
 }
 
 // checkNode looks at one node of the tree; the walk reaches every subquery,
