@@ -9,15 +9,20 @@ PACKAGE := github.com/pvanek/slonisko-mcp
 VERSION ?=
 LDFLAGS := $(if $(VERSION),-X $(PACKAGE)/internal/version.Version=$(VERSION))
 
-.PHONY: all build test vet fmt fmt-check check clean
+.PHONY: all build test test-short vet fmt fmt-check check clean
 
 all: check build
 
 build:
 	go build -trimpath -ldflags '$(LDFLAGS)' -o $(BINARY) ./cmd/slonisko-mcp
 
+# Tests that need a server start a postgres:18 container, so Docker must run.
 test:
 	go test -race ./...
+
+# Everything that needs no server.
+test-short:
+	go test -race -short ./...
 
 vet:
 	go vet ./...
