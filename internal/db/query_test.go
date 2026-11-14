@@ -146,7 +146,15 @@ func TestQueryCostGateOnRealPlans(t *testing.T) {
 	d := openTest(t, nil)
 	ctx := testContext(t)
 
+	// Written as a comma join, the policy refuses it from the text, before
+	// connecting; an explicit CROSS JOIN gets to the plan gate.
 	_, err := d.Query(ctx, "", "SELECT * FROM orders a, orders b")
+	wantRejection(t, err, "Nothing joins orders a and orders b")
+	if open, _ := d.pool.stats(); open != 0 {
+		t.Error("a query refused from its text opened a connection")
+	}
+
+	_, err = d.Query(ctx, "", "SELECT * FROM orders a CROSS JOIN orders b")
 	wantRejection(t, err, "lack a condition")
 
 	_, err = d.Query(ctx, "", "SELECT o.*, c.name FROM orders o JOIN customers c ON c.id = o.customer_id")
@@ -168,7 +176,7 @@ func TestQueryStatementTimeout(t *testing.T) {
 	})
 	ctx := testContext(t)
 	start := time.Now()
-	_, err := d.Query(ctx, "", "SELECT count(*) FROM orders a, orders b")
+	_, err := d.Query(ctx, "", "SELECT count(*) FROM orders a CROSS JOIN orders b")
 	wantRejection(t, err, "longer than this server's limit of 200ms")
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Errorf("took %s to give up", elapsed)
@@ -230,7 +238,7 @@ func TestExplain(t *testing.T) {
 		t.Errorf("plan %q, refusal %q", ex.Plan, ex.Refusal)
 	}
 
-	ex, err = d.Explain(ctx, "", "SELECT * FROM orders a, orders b")
+	ex, err = d.Explain(ctx, "", "SELECT * FROM orders a CROSS JOIN orders b")
 	if err != nil {
 		t.Fatal(err)
 	}

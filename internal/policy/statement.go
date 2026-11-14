@@ -44,9 +44,13 @@ func CheckQuery(sql string) (string, error) {
 			"This server is read-only: rewrite it as a SELECT")
 	}
 
+	ctes := cteNames(stmt)
 	var rejection *Rejection
 	walk(stmt.ProtoReflect(), func(m protoreflect.Message) bool {
 		rejection = checkNode(m.Interface())
+		if s, ok := m.Interface().(*pg_query.SelectStmt); ok && rejection == nil {
+			rejection = checkCartesian(s, ctes)
+		}
 		return rejection == nil
 	})
 	if rejection != nil {
