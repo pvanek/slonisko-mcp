@@ -61,6 +61,8 @@ INSERT INTO orders SELECT i, 1 + i %% 1000, i / 100.0, CASE WHEN i %% 2 = 0 THEN
 	FROM generate_series(1, %d) i;
 CREATE INDEX ON orders (customer_id);
 CREATE TABLE hidden (x int);
+CREATE FUNCTION write_hidden() RETURNS int LANGUAGE sql SECURITY DEFINER
+	AS 'INSERT INTO hidden VALUES (1) RETURNING x';
 GRANT SELECT ON customers, orders TO reader;
 ANALYZE;
 `, ordersRows)
