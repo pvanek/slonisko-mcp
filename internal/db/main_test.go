@@ -64,6 +64,11 @@ CREATE TABLE hidden (x int);
 CREATE FUNCTION write_hidden() RETURNS int LANGUAGE sql SECURITY DEFINER
 	AS 'INSERT INTO hidden VALUES (1) RETURNING x';
 GRANT SELECT ON customers, orders TO reader;
+CREATE SCHEMA sales;
+CREATE TABLE sales.invoices (invoice_no int PRIMARY KEY, order_ref int NOT NULL);
+INSERT INTO sales.invoices SELECT i, i FROM generate_series(1, 1000) i;
+GRANT USAGE ON SCHEMA sales TO reader;
+GRANT SELECT ON sales.invoices TO reader;
 ANALYZE;
 `, ordersRows)
 

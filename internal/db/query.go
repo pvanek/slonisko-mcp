@@ -57,15 +57,16 @@ type Result struct {
 	Elapsed   time.Duration
 }
 
-// Query runs sql on database ("" for the default) if the policy accepts it
-// and its plan is cheap enough, and returns at most the configured rows and
+// Query runs sql on database ("" for the default) if the policy accepts it,
+// with the catalog when it needs it, and its plan is cheap enough, and returns at most the configured rows and
 // bytes of its result.
 func (d *DB) Query(ctx context.Context, database, sql string) (*Result, error) {
 	start := time.Now()
-	text, err := policy.CheckQuery(sql)
+	q, err := policy.Parse(sql)
 	if err != nil {
 		return nil, err
 	}
+	text := q.Text()
 	database, err = d.resolve(ctx, database)
 	if err != nil {
 		return nil, err
@@ -79,6 +80,9 @@ func (d *DB) Query(ctx context.Context, database, sql string) (*Result, error) {
 	res := &Result{Database: database}
 	err = d.withConn(ctx, database, func(conn *pgx.Conn) error {
 		return d.readOnly(ctx, conn.PgConn(), func(pc *pgconn.PgConn) error {
+			if err := checkColumns(ctx, conn, q); err != nil {
+				return err
+			}
 			plan, err := explainJSON(ctx, pc, text)
 			if err != nil {
 				return err
@@ -164,10 +168,11 @@ type Explanation struct {
 // run is still explained, with the reason it would be refused: that is
 // exactly when an agent needs to see the plan.
 func (d *DB) Explain(ctx context.Context, database, sql string) (*Explanation, error) {
-	text, err := policy.CheckQuery(sql)
+	q, err := policy.Parse(sql)
 	if err != nil {
 		return nil, err
 	}
+	text := q.Text()
 	database, err = d.resolve(ctx, database)
 	if err != nil {
 		return nil, err
@@ -179,6 +184,9 @@ func (d *DB) Explain(ctx context.Context, database, sql string) (*Explanation, e
 	ex := &Explanation{Database: database}
 	err = d.withConn(ctx, database, func(conn *pgx.Conn) error {
 		return d.readOnly(ctx, conn.PgConn(), func(pc *pgconn.PgConn) error {
+			if err := checkColumns(ctx, conn, q); err != nil {
+				return err
+			}
 			plan, err := explainJSON(ctx, pc, text)
 			if err != nil {
 				return err
