@@ -12,51 +12,64 @@ import (
 )
 
 // CheckQuery accepts sql when it is exactly one SELECT (WITH, VALUES, TABLE
-// and set operations included) that neither writes, locks rows, nor calls a
-// function on the deny list anywhere in it.
+// and set operations included) that neither writes, locks rows, calls a
+// function on the deny list, nor leaves tables unjoined, anywhere in it.
 //
 // It returns the statement's own text, without the semicolon or anything
 // after it, so that it can be put into a larger statement (DECLARE … CURSOR
 // FOR, EXPLAIN) as it is.
+//
+// CheckQuery decides without the catalog; see Parse for the check that also
+// uses it.
 func CheckQuery(sql string) (string, error) {
+	q, err := Parse(sql)
+	if err != nil {
+		return "", err
+	}
+	return q.Text(), nil
+}
+
+// Parse checks sql as CheckQuery does, and returns the query for the checks
+// that need the catalog.
+func Parse(sql string) (*Query, error) {
 	if strings.TrimSpace(sql) == "" {
-		return "", reject("The query is empty", "Send one SELECT statement")
+		return nil, reject("The query is empty", "Send one SELECT statement")
 	}
 
 	tree, err := pg_query.Parse(sql)
 	if err != nil {
-		return "", reject("The query does not parse: "+err.Error(), "Fix the syntax and send it again")
+		return nil, reject("The query does not parse: "+err.Error(), "Fix the syntax and send it again")
 	}
 
 	switch len(tree.Stmts) {
 	case 0:
-		return "", reject("The query has no statement", "Send one SELECT statement")
+		return nil, reject("The query has no statement", "Send one SELECT statement")
 	case 1:
 	default:
-		return "", reject(fmt.Sprintf("The query has %d statements", len(tree.Stmts)),
+		return nil, reject(fmt.Sprintf("The query has %d statements", len(tree.Stmts)),
 			"Send one SELECT statement per call")
 	}
 
 	raw := tree.Stmts[0]
 	stmt := raw.GetStmt()
 	if stmt.GetSelectStmt() == nil {
-		return "", reject("Only SELECT is allowed, not "+statementKind(stmt),
+		return nil, reject("Only SELECT is allowed, not "+statementKind(stmt),
 			"This server is read-only: rewrite it as a SELECT")
 	}
 
-	ctes := cteNames(stmt)
+	q := &Query{text: statementText(sql, raw), stmt: stmt, ctes: cteNames(stmt)}
 	var rejection *Rejection
 	walk(stmt.ProtoReflect(), func(m protoreflect.Message) bool {
 		rejection = checkNode(m.Interface())
-		if s, ok := m.Interface().(*pg_query.SelectStmt); ok && rejection == nil {
-			rejection = checkCartesian(s, ctes)
-		}
 		return rejection == nil
 	})
 	if rejection != nil {
-		return "", rejection
+		return nil, rejection
 	}
-	return statementText(sql, raw), nil
+	if err := q.checkJoins(nil); err != nil {
+		return nil, err
+	}
+	return q, nil
 }
 
 // statementText cuts the statement out of the input by the parser's byte

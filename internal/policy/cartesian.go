@@ -5,6 +5,7 @@ package policy
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	pg_query "github.com/pganalyze/pg_query_go/v6"
@@ -28,12 +29,14 @@ type fromItem struct {
 	name  string // what columns are qualified with: the alias, else the name
 	label string // how a rejection names it
 	table bool   // a table or view, not a subquery, function, VALUES or CTE
-	group int    // union-find parent, an index into the items
+	rel   TableName
+	group int // union-find parent, an index into the items
 }
 
 type cartesianCheck struct {
-	ctes  map[string]bool
-	items []fromItem
+	ctes    map[string]bool
+	catalog Catalog // nil when there is none to ask
+	items   []fromItem
 	// joinAliases name joins, (a JOIN b ON …) AS j; a column qualified with
 	// one could come from either side.
 	joinAliases map[string]bool
@@ -41,20 +44,22 @@ type cartesianCheck struct {
 	unsure bool
 }
 
-// checkCartesian looks at one query level; the walk in CheckQuery reaches
-// every level, subqueries and CTE bodies included. ctes are the names of the
+// checkCartesian looks at one query level; Query.checkJoins reaches every
+// level, subqueries and CTE bodies included. ctes are the names of the
 // statement's CTEs, which are not tables even though they are written so.
-func checkCartesian(s *pg_query.SelectStmt, ctes map[string]bool) *Rejection {
+// unsure says a condition could not be attributed, and the level was let
+// through for that.
+func checkCartesian(s *pg_query.SelectStmt, ctes map[string]bool, catalog Catalog) (r *Rejection, unsure bool) {
 	if len(s.FromClause) == 0 {
-		return nil
+		return nil, false
 	}
-	c := &cartesianCheck{ctes: ctes, joinAliases: map[string]bool{}}
+	c := &cartesianCheck{ctes: ctes, catalog: catalog, joinAliases: map[string]bool{}}
 	var conditions []*pg_query.Node
 	for _, n := range s.FromClause {
 		c.addFromItem(n, &conditions)
 	}
 	if c.countTables() < 2 {
-		return nil
+		return nil, false
 	}
 
 	if s.WhereClause != nil {
@@ -66,12 +71,12 @@ func checkCartesian(s *pg_query.SelectStmt, ctes map[string]bool) *Rejection {
 		}
 	}
 	if c.unsure {
-		return nil
+		return nil, true
 	}
 
 	groups := c.tableGroups()
 	if len(groups) < 2 {
-		return nil
+		return nil, false
 	}
 	parts := make([]string, len(groups))
 	for i, g := range groups {
@@ -82,7 +87,7 @@ func checkCartesian(s *pg_query.SelectStmt, ctes map[string]bool) *Rejection {
 			"of the other", strings.Join(parts, " and ")),
 		"Add the join condition, e.g. JOIN … ON a.id = b.a_id or a WHERE condition using "+
 			"columns of both, qualified with their table names. If every combination is "+
-			"really wanted, write CROSS JOIN")
+			"really wanted, write CROSS JOIN"), false
 }
 
 // addFromItem adds n's items, returning the index of the first, and collects
@@ -105,6 +110,7 @@ func (c *cartesianCheck) addFromItem(n *pg_query.Node, conditions *[]*pg_query.N
 		}
 		isCTE := rv.Schemaname == "" && c.ctes[rv.Relname]
 		add(name, label, !isCTE)
+		c.items[len(c.items)-1].rel = TableName{Schema: rv.Schemaname, Name: rv.Relname}
 
 	case *pg_query.Node_RangeSubselect:
 		add(x.RangeSubselect.GetAlias().GetAliasname(), "a subquery", false)
@@ -154,8 +160,17 @@ func (c *cartesianCheck) link(cond *pg_query.Node) {
 			return true
 		}
 		qualifier := columnQualifier(ref)
-		if qualifier == "" || c.joinAliases[qualifier] {
+		if c.joinAliases[qualifier] {
 			unqualified++
+			return true
+		}
+		if qualifier == "" {
+			switch i, ok := c.owner(columnName(ref)); {
+			case !ok:
+				unqualified++
+			case i >= 0:
+				qualified[i] = true
+			}
 			return true
 		}
 		// A name from an outer query, or a subquery's own table, is not an
@@ -180,6 +195,47 @@ func (c *cartesianCheck) link(cond *pg_query.Node) {
 			c.union(first, i)
 		}
 	}
+}
+
+// owner finds the item of this level an unqualified column belongs to, as
+// PostgreSQL does: the one table that has a column of that name. -1 means
+// none here has it and every item is a table whose columns are known, so it
+// is an outer query's column. Without the catalog, with several tables having
+// it, or with an item whose columns are unknown, ok is false.
+func (c *cartesianCheck) owner(column string) (i int, ok bool) {
+	if c.catalog == nil || column == "" {
+		return 0, false
+	}
+	found, unknown := -1, false
+	for j, it := range c.items {
+		if !it.table {
+			unknown = true
+			continue
+		}
+		cols, known := c.catalog.Columns(it.rel)
+		if !known {
+			unknown = true
+			continue
+		}
+		if slices.Contains(cols, column) {
+			if found >= 0 {
+				return 0, false // ambiguous; the server will say so
+			}
+			found = j
+		}
+	}
+	if found >= 0 {
+		return found, true
+	}
+	return -1, !unknown
+}
+
+// columnName is the column a reference names, "" for a star.
+func columnName(ref *pg_query.ColumnRef) string {
+	if len(ref.Fields) == 0 {
+		return ""
+	}
+	return ref.Fields[len(ref.Fields)-1].GetString_().GetSval()
 }
 
 // columnQualifier is the table name a column is written with, "" for none:
