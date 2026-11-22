@@ -100,10 +100,10 @@ type listDatabasesOut struct {
 	Default   string   `json:"default" jsonschema:"the database tools use when given none"`
 }
 
-func (t *tools) listDatabases(ctx context.Context, _ *mcp.CallToolRequest, _ listDatabasesIn) (*mcp.CallToolResult, listDatabasesOut, error) {
+func (t *tools) listDatabases(ctx context.Context, req *mcp.CallToolRequest, _ listDatabasesIn) (*mcp.CallToolResult, listDatabasesOut, error) {
 	start := time.Now()
 	names, err := t.backend.Databases(ctx)
-	t.audit(ctx, "list_databases", "", "", start, -1, err)
+	t.audit(ctx, req, "list_databases", "", "", start, -1, err)
 	if err != nil {
 		return nil, listDatabasesOut{}, toolError(err)
 	}
@@ -117,10 +117,10 @@ type listTablesIn struct {
 	Schema string `json:"schema,omitempty" jsonschema:"only this schema; every schema but the system ones when left out"`
 }
 
-func (t *tools) listTables(ctx context.Context, _ *mcp.CallToolRequest, in listTablesIn) (*mcp.CallToolResult, *db.TableList, error) {
+func (t *tools) listTables(ctx context.Context, req *mcp.CallToolRequest, in listTablesIn) (*mcp.CallToolResult, *db.TableList, error) {
 	start := time.Now()
 	list, err := t.backend.ListTables(ctx, in.Database, in.Schema)
-	t.audit(ctx, "list_tables", in.Database, "", start, -1, err)
+	t.audit(ctx, req, "list_tables", in.Database, "", start, -1, err)
 	if err != nil {
 		return nil, nil, toolError(err)
 	}
@@ -134,10 +134,10 @@ type describeTableIn struct {
 	Table string `json:"table" jsonschema:"the table or view, as name or schema.name"`
 }
 
-func (t *tools) describeTable(ctx context.Context, _ *mcp.CallToolRequest, in describeTableIn) (*mcp.CallToolResult, *db.TableDescription, error) {
+func (t *tools) describeTable(ctx context.Context, req *mcp.CallToolRequest, in describeTableIn) (*mcp.CallToolResult, *db.TableDescription, error) {
 	start := time.Now()
 	desc, err := t.backend.DescribeTable(ctx, in.Database, in.Table)
-	t.audit(ctx, "describe_table", in.Database, in.Table, start, -1, err)
+	t.audit(ctx, req, "describe_table", in.Database, in.Table, start, -1, err)
 	if err != nil {
 		return nil, nil, toolError(err)
 	}
@@ -162,14 +162,14 @@ type queryOut struct {
 	Note     string        `json:"note,omitempty"`
 }
 
-func (t *tools) query(ctx context.Context, _ *mcp.CallToolRequest, in queryIn) (*mcp.CallToolResult, *queryOut, error) {
+func (t *tools) query(ctx context.Context, req *mcp.CallToolRequest, in queryIn) (*mcp.CallToolResult, *queryOut, error) {
 	start := time.Now()
 	res, err := t.backend.Query(ctx, in.Database, in.SQL)
 	rows := -1
 	if res != nil {
 		rows = len(res.Rows)
 	}
-	t.audit(ctx, "query", in.Database, in.SQL, start, rows, err)
+	t.audit(ctx, req, "query", in.Database, in.SQL, start, rows, err)
 	if err != nil {
 		return nil, nil, toolError(err)
 	}
@@ -212,10 +212,10 @@ type explainOut struct {
 	Refusal  string  `json:"refusal,omitempty" jsonschema:"why query would refuse to run it; absent when it would run"`
 }
 
-func (t *tools) explain(ctx context.Context, _ *mcp.CallToolRequest, in explainIn) (*mcp.CallToolResult, *explainOut, error) {
+func (t *tools) explain(ctx context.Context, req *mcp.CallToolRequest, in explainIn) (*mcp.CallToolResult, *explainOut, error) {
 	start := time.Now()
 	ex, err := t.backend.Explain(ctx, in.Database, in.SQL)
-	t.audit(ctx, "explain", in.Database, in.SQL, start, -1, err)
+	t.audit(ctx, req, "explain", in.Database, in.SQL, start, -1, err)
 	if err != nil {
 		return nil, nil, toolError(err)
 	}
@@ -228,13 +228,14 @@ func (t *tools) explain(ctx context.Context, _ *mcp.CallToolRequest, in explainI
 	}, nil
 }
 
-// audit logs one line per tool call: what was asked, of which database, how
+// audit logs one line per tool call: who asked what, of which database, how
 // it ended and how long it took. rows is -1 when the tool returns no rows.
-func (t *tools) audit(ctx context.Context, tool, database, subject string, start time.Time, rows int, err error) {
+func (t *tools) audit(ctx context.Context, req *mcp.CallToolRequest, tool, database, subject string, start time.Time, rows int, err error) {
 	if database == "" {
 		database = t.backend.DefaultDatabase()
 	}
 	attrs := []any{
+		slog.String("user", userOf(req)),
 		slog.String("tool", tool),
 		slog.String("database", database),
 		slog.Int64("ms", time.Since(start).Milliseconds()),
@@ -253,6 +254,15 @@ func (t *tools) audit(ctx context.Context, tool, database, subject string, start
 	default:
 		t.log.WarnContext(ctx, "tool call failed", append(attrs, slog.String("error", err.Error()))...)
 	}
+}
+
+// userOf names who made a call: the owner of the HTTP bearer token, or
+// "local" on stdio, where whoever started the process is the user.
+func userOf(req *mcp.CallToolRequest) string {
+	if req != nil && req.Extra != nil && req.Extra.TokenInfo != nil && req.Extra.TokenInfo.UserID != "" {
+		return req.Extra.TokenInfo.UserID
+	}
+	return "local"
 }
 
 func formatBytes(n int64) string {

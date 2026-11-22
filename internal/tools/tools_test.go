@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/pvanek/slonisko-mcp/internal/config"
@@ -162,7 +163,8 @@ func TestQueryResult(t *testing.T) {
 	if !strings.Contains(text(res), `"rows":[["1",null]]`) {
 		t.Errorf("text content: %s", text(res))
 	}
-	if !strings.Contains(logs.String(), `"tool":"query"`) || !strings.Contains(logs.String(), `"rows":1`) {
+	if !strings.Contains(logs.String(), `"tool":"query"`) || !strings.Contains(logs.String(), `"rows":1`) ||
+		!strings.Contains(logs.String(), `"user":"local"`) {
 		t.Errorf("audit log: %s", logs)
 	}
 }
@@ -245,5 +247,15 @@ func TestOtherTools(t *testing.T) {
 	res = call(t, cs, "explain", map[string]any{"sql": "SELECT * FROM orders"})
 	if res.IsError || !strings.Contains(text(res), `"refusal":"too expensive"`) || !strings.Contains(text(res), "Seq Scan") {
 		t.Errorf("explain: %s", text(res))
+	}
+}
+
+func TestUserOfComesFromTheToken(t *testing.T) {
+	req := &mcp.CallToolRequest{Extra: &mcp.RequestExtra{TokenInfo: &auth.TokenInfo{UserID: "alice"}}}
+	if u := userOf(req); u != "alice" {
+		t.Errorf("userOf = %q", u)
+	}
+	if u := userOf(&mcp.CallToolRequest{}); u != "local" {
+		t.Errorf("userOf without a token = %q", u)
 	}
 }
