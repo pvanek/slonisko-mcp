@@ -8,7 +8,7 @@ It runs as a single binary, locally for one person or on the network for a
 team, and as a single container image for hosting. One server serves every
 database on a PostgreSQL server that its role may connect to.
 
-Work in progress: the stdio transport works; HTTP and authentication are next.
+Work in progress: stdio and HTTP work; a container image is next.
 
 ## Tools
 
@@ -69,6 +69,40 @@ Leave the password out of the URL, which would end up in Claude Code's
 configuration: put it in `~/.pgpass`, which is read as libpq reads it, as
 are the other `PG*` variables.
 
+## Running it for a team
+
+On HTTP the server listens for MCP at `/mcp`, and answers `/healthz` for
+health checks without a token and without touching the database. It speaks
+plain HTTP: TLS belongs to what stands in front of it, a load balancer, an
+ingress or a reverse proxy. It keeps no sessions, so any number of
+instances can answer behind one address.
+
+Each colleague gets a token of their own. The server is given only the
+tokens' SHA-256 hashes, so its configuration gives nobody access:
+
+```sh
+token=$(openssl rand -hex 32)                       # give this to alice
+echo "alice:$(printf %s "$token" | sha256sum | cut -d' ' -f1)"   # configure this
+```
+
+```sh
+SLONISKO_MCP_TRANSPORT=http \
+SLONISKO_MCP_LISTEN=0.0.0.0:8080 \
+SLONISKO_MCP_DB_URL='postgres://mcp_reader@db.example.com/app' \
+SLONISKO_MCP_TOKENS_FILE=/run/secrets/mcp-tokens \
+slonisko-mcp
+```
+
+and in Claude Code:
+
+```sh
+claude mcp add --transport http postgres https://mcp.example.com/mcp \
+  --header "Authorization: Bearer $token"
+```
+
+Every tool call is logged, as JSON on HTTP, with the user whose token made
+it. Revoking a token is removing its line and restarting.
+
 ## Configuration
 
 Everything is set by environment variables. Unknown `SLONISKO_MCP_`
@@ -83,7 +117,11 @@ limit can be switched off.
 | `SLONISKO_MCP_MAX_ROWS` | `1000` | rows per result |
 | `SLONISKO_MCP_MAX_BYTES` | `1MiB` | bytes per result; `KB`, `MB`, `KiB`, `MiB`, … |
 | `SLONISKO_MCP_MAX_COST` | `1e6` | planner total cost |
-| `SLONISKO_MCP_TRANSPORT` | `stdio` | `http` is not implemented yet |
+| `SLONISKO_MCP_TRANSPORT` | `stdio` | or `http` |
+| `SLONISKO_MCP_LISTEN` | `127.0.0.1:8080` | where HTTP listens |
+| `SLONISKO_MCP_AUTH` | `token` on HTTP | `none` is allowed only on a loopback address |
+| `SLONISKO_MCP_TOKENS` | | `user:sha256,user:sha256,…` |
+| `SLONISKO_MCP_TOKENS_FILE` | | one `user:sha256` per line, `#` for comments |
 
 ## Licence
 
