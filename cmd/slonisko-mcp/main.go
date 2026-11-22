@@ -19,6 +19,7 @@ import (
 
 	"github.com/pvanek/slonisko-mcp/internal/config"
 	"github.com/pvanek/slonisko-mcp/internal/db"
+	"github.com/pvanek/slonisko-mcp/internal/httpserver"
 	"github.com/pvanek/slonisko-mcp/internal/tools"
 	"github.com/pvanek/slonisko-mcp/internal/version"
 )
@@ -43,10 +44,9 @@ func run() int {
 		log.Error("configuration", "error", err)
 		return 2
 	}
-	if cfg.Transport != config.TransportStdio {
-		log.Error("configuration", "error", fmt.Sprintf("%sTRANSPORT=%s is not implemented yet",
-			config.Prefix, cfg.Transport))
-		return 2
+	if cfg.Transport == config.TransportHTTP {
+		// A hosted server's logs are read by machines.
+		log = slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	}
 
 	database, err := db.Open(cfg)
@@ -65,10 +65,18 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	log.Info("serving on stdio", "version", version.String(), "default_database", database.DefaultDatabase())
-	if err := server.Run(ctx, &mcp.StdioTransport{}); err != nil && !errors.Is(err, context.Canceled) {
+	log.Info("starting", "version", version.String(), "transport", cfg.Transport,
+		"default_database", database.DefaultDatabase(), "auth", cfg.Auth)
+	switch cfg.Transport {
+	case config.TransportHTTP:
+		err = httpserver.Serve(ctx, cfg, httpserver.Handler(server, cfg, log), log)
+	default:
+		err = server.Run(ctx, &mcp.StdioTransport{})
+	}
+	if err != nil && !errors.Is(err, context.Canceled) {
 		log.Error("server", "error", err)
 		return 1
 	}
+	log.Info("stopped")
 	return 0
 }
