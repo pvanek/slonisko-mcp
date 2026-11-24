@@ -210,6 +210,9 @@ func TestHTTPEndToEnd(t *testing.T) {
 			t.Errorf("logs lack %s:\n%s", want, logs)
 		}
 	}
+	if strings.Contains(logs, "session connected") {
+		t.Errorf("the SDK's per-request lines are logged:\n%s", logs)
+	}
 	if strings.Contains(logs, token) {
 		t.Error("the token was logged")
 	}

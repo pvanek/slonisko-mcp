@@ -36,18 +36,18 @@ func run() int {
 		return 0
 	}
 
-	// Never stdout: on the stdio transport it carries the protocol.
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-
+	log := newLogger(false, slog.LevelInfo)
 	cfg, err := config.FromEnvironment()
 	if err != nil {
 		log.Error("configuration", "error", err)
 		return 2
 	}
-	if cfg.Transport == config.TransportHTTP {
-		// A hosted server's logs are read by machines.
-		log = slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	}
+	// A hosted server's logs are read by machines.
+	jsonLogs := cfg.Transport == config.TransportHTTP
+	log = newLogger(jsonLogs, slog.LevelInfo)
+	// The SDK logs every connection at info, which on stateless HTTP is
+	// every request, burying the one audit line each call is worth.
+	sdkLog := newLogger(jsonLogs, slog.LevelWarn)
 
 	database, err := db.Open(cfg)
 	if err != nil {
@@ -58,7 +58,7 @@ func run() int {
 
 	server := mcp.NewServer(
 		&mcp.Implementation{Name: "slonisko-mcp", Version: version.String()},
-		&mcp.ServerOptions{Instructions: tools.Instructions, Logger: log},
+		&mcp.ServerOptions{Instructions: tools.Instructions, Logger: sdkLog},
 	)
 	tools.Register(server, database, cfg.Limits, log)
 
@@ -69,7 +69,7 @@ func run() int {
 		"default_database", database.DefaultDatabase(), "auth", cfg.Auth)
 	switch cfg.Transport {
 	case config.TransportHTTP:
-		err = httpserver.Serve(ctx, cfg, httpserver.Handler(server, cfg, log), log)
+		err = httpserver.Serve(ctx, cfg, httpserver.Handler(server, cfg, sdkLog), log)
 	default:
 		err = server.Run(ctx, &mcp.StdioTransport{})
 	}
@@ -79,4 +79,14 @@ func run() int {
 	}
 	log.Info("stopped")
 	return 0
+}
+
+// newLogger logs to stderr, never stdout: on the stdio transport stdout
+// carries the protocol.
+func newLogger(json bool, level slog.Level) *slog.Logger {
+	opts := &slog.HandlerOptions{Level: level}
+	if json {
+		return slog.New(slog.NewJSONHandler(os.Stderr, opts))
+	}
+	return slog.New(slog.NewTextHandler(os.Stderr, opts))
 }

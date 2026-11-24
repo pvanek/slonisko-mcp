@@ -39,7 +39,7 @@ const (
 )
 
 // Handler serves server's MCP at MCPPath, behind the authentication cfg asks
-// for, and the health check at HealthPath.
+// for, and the health check at HealthPath. log is for the SDK's own logs.
 func Handler(server *mcp.Server, cfg config.Config, log *slog.Logger) http.Handler {
 	var handler http.Handler = mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return server },
