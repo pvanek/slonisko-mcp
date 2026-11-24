@@ -8,13 +8,17 @@ BINARY  := bin/slonisko-mcp
 PACKAGE := github.com/pvanek/slonisko-mcp
 VERSION ?=
 LDFLAGS := $(if $(VERSION),-X $(PACKAGE)/internal/version.Version=$(VERSION))
+IMAGE   ?= slonisko-mcp:$(or $(VERSION),dev)
 
-.PHONY: all build test test-short vet fmt fmt-check check clean
+.PHONY: all build image test test-short vet fmt fmt-check check clean
 
 all: check build
 
 build:
 	go build -trimpath -ldflags '$(LDFLAGS)' -o $(BINARY) ./cmd/slonisko-mcp
+
+image:
+	docker build --build-arg VERSION=$(VERSION) -t $(IMAGE) .
 
 # Tests that need a server start a postgres:18 container, so Docker must run.
 test:
