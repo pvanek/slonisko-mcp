@@ -8,7 +8,7 @@ It runs as a single binary, locally for one person or on the network for a
 team, and as a single container image for hosting. One server serves every
 database on a PostgreSQL server that its role may connect to.
 
-Work in progress: stdio and HTTP work; a container image is next.
+Work in progress: stdio, HTTP and the container image work.
 
 ## Tools
 
@@ -102,6 +102,43 @@ claude mcp add --transport http postgres https://mcp.example.com/mcp \
 
 Every tool call is logged, as JSON on HTTP, with the user whose token made
 it. Revoking a token is removing its line and restarting.
+
+## The container image
+
+```sh
+make image VERSION=1.0.0      # slonisko-mcp:1.0.0
+```
+
+One static binary on a distroless image, about 23 MB, running as a non-root
+user. It serves HTTP on port 8080 (`SLONISKO_MCP_TRANSPORT=http` and
+`SLONISKO_MCP_LISTEN=0.0.0.0:8080` are preset) and needs only the
+configuration above:
+
+```sh
+docker run -p 8080:8080 \
+  -e SLONISKO_MCP_DB_URL='postgres://mcp_reader:…@db.example.com/app' \
+  -e SLONISKO_MCP_TOKENS='alice:…,bob:…' \
+  slonisko-mcp:1.0.0
+```
+
+On a hosting platform such as Scaleway Serverless Containers:
+
+- set the container port to 8080 and the health check to `GET /healthz`;
+- give `SLONISKO_MCP_DB_URL` and `SLONISKO_MCP_TOKENS` as secrets;
+- several instances are fine, as no state is kept between requests, but
+  instances × `SLONISKO_MCP_MAX_CONNECTIONS` is what the database sees, so
+  keep it within the role's `CONNECTION LIMIT`;
+- connections are opened on first use and closed after five idle minutes,
+  so an instance scaled to zero holds nothing open on the database.
+
+The same image works on stdio, for a desktop without Go:
+
+```sh
+claude mcp add postgres -- docker run -i --rm \
+  -e SLONISKO_MCP_TRANSPORT=stdio \
+  -e SLONISKO_MCP_DB_URL='postgres://mcp_reader@host.docker.internal/app' \
+  -e PGPASSWORD slonisko-mcp:1.0.0
+```
 
 ## Configuration
 
