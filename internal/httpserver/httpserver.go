@@ -8,7 +8,6 @@ package httpserver
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -37,9 +36,11 @@ const (
 	shutdownTimeout   = 30 * time.Second
 )
 
-// Handler serves server's MCP at MCPPath, behind authenticator when there is
-// one, and the health check at HealthPath. log is for the SDK's own logs.
-func Handler(server *mcp.Server, authenticator authn.Authenticator, log *slog.Logger) http.Handler {
+// Handler serves server's MCP at MCPPath, behind authenticator and policy
+// when there is an authenticator, and the health check at HealthPath. sdkLog
+// is for the SDK's own logs, log for ours.
+func Handler(server *mcp.Server, authenticator authn.Authenticator, policy authn.Policy,
+	log, sdkLog *slog.Logger) http.Handler {
 	var handler http.Handler = mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{
@@ -49,15 +50,16 @@ func Handler(server *mcp.Server, authenticator authn.Authenticator, log *slog.Lo
 			// Plain JSON rather than an event stream: no tool here
 			// streams, and proxies handle JSON better.
 			JSONResponse: true,
-			Logger:       log,
+			Logger:       sdkLog,
 		})
 
 	if authenticator != nil {
-		handler = auth.RequireBearerToken(verifier(authenticator), &auth.RequireBearerTokenOptions{
+		handler = auth.RequireBearerToken(identityVerifier, &auth.RequireBearerTokenOptions{
 			// Static tokens have no expiry; revoking one is removing it
 			// from the configuration. Tokens that expire say when.
 			AllowMissingExpiration: true,
 		})(handler)
+		handler = requireIdentity(authenticator, policy, log)(handler)
 	}
 
 	mux := http.NewServeMux()
@@ -67,28 +69,6 @@ func Handler(server *mcp.Server, authenticator authn.Authenticator, log *slog.Lo
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	return mux
-}
-
-// IdentityKey is where TokenInfo.Extra holds the caller's *authn.Identity.
-const IdentityKey = "identity"
-
-// verifier adapts an Authenticator to the SDK's bearer token middleware,
-// which hands the TokenInfo on to the tools.
-func verifier(a authn.Authenticator) auth.TokenVerifier {
-	return func(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
-		id, err := a.Authenticate(ctx, token)
-		if errors.Is(err, authn.ErrInvalid) || errors.Is(err, authn.ErrNotMine) {
-			return nil, fmt.Errorf("%w: %v", auth.ErrInvalidToken, err)
-		}
-		if err != nil {
-			return nil, err
-		}
-		return &auth.TokenInfo{
-			UserID:     id.User,
-			Expiration: id.Expires,
-			Extra:      map[string]any{IdentityKey: id},
-		}, nil
-	}
 }
 
 func limitBody(next http.Handler) http.Handler {

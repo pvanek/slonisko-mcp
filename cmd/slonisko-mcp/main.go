@@ -70,7 +70,9 @@ func run() int {
 		"default_database", database.DefaultDatabase(), "auth", cfg.Auth)
 	switch cfg.Transport {
 	case config.TransportHTTP:
-		err = httpserver.Serve(ctx, cfg, httpserver.Handler(server, authn.FromConfig(cfg), sdkLog), log)
+		authenticator, policy := authn.FromConfig(cfg)
+		handler := httpserver.Handler(server, authenticator, policy, log, sdkLog)
+		err = httpserver.Serve(ctx, cfg, handler, log)
 	default:
 		err = server.Run(ctx, &mcp.StdioTransport{})
 	}

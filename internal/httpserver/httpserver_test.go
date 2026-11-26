@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -56,6 +57,11 @@ func tokenConfig() config.Config {
 	}
 }
 
+func handlerFor(cfg config.Config, log *slog.Logger) http.Handler {
+	a, p := authn.FromConfig(cfg)
+	return Handler(testServer(), a, p, log, log)
+}
+
 func discard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 // bearer adds a token to every request a client makes.
@@ -96,20 +102,20 @@ func whoami(t *testing.T, cs *mcp.ClientSession) string {
 }
 
 func TestTokenIdentifiesTheUser(t *testing.T) {
-	ts := httptest.NewServer(Handler(testServer(), authn.FromConfig(tokenConfig()), discard()))
+	ts := httptest.NewServer(handlerFor(tokenConfig(), discard()))
 	defer ts.Close()
 
 	cs, err := connect(t, ts.URL+MCPPath, aliceToken)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if user := whoami(t, cs); user != "alice" {
-		t.Errorf("user %q, want alice", user)
+	if user := whoami(t, cs); user != "token:alice" {
+		t.Errorf("user %q, want token:alice", user)
 	}
 }
 
 func TestRequestsWithoutAValidTokenAreRefused(t *testing.T) {
-	ts := httptest.NewServer(Handler(testServer(), authn.FromConfig(tokenConfig()), discard()))
+	ts := httptest.NewServer(handlerFor(tokenConfig(), discard()))
 	defer ts.Close()
 
 	for name, header := range map[string]string{
@@ -144,7 +150,7 @@ func TestRequestsWithoutAValidTokenAreRefused(t *testing.T) {
 
 func TestNoAuthentication(t *testing.T) {
 	cfg := config.Config{Transport: config.TransportHTTP, Auth: config.AuthNone}
-	ts := httptest.NewServer(Handler(testServer(), authn.FromConfig(cfg), discard()))
+	ts := httptest.NewServer(handlerFor(cfg, discard()))
 	defer ts.Close()
 
 	cs, err := connect(t, ts.URL+MCPPath, "")
@@ -157,7 +163,7 @@ func TestNoAuthentication(t *testing.T) {
 }
 
 func TestHealthNeedsNoToken(t *testing.T) {
-	ts := httptest.NewServer(Handler(testServer(), authn.FromConfig(tokenConfig()), discard()))
+	ts := httptest.NewServer(handlerFor(tokenConfig(), discard()))
 	defer ts.Close()
 
 	resp, err := http.Get(ts.URL + HealthPath)
@@ -173,7 +179,7 @@ func TestHealthNeedsNoToken(t *testing.T) {
 
 func TestLargeRequestsAreRefused(t *testing.T) {
 	cfg := config.Config{Transport: config.TransportHTTP, Auth: config.AuthNone}
-	ts := httptest.NewServer(Handler(testServer(), authn.FromConfig(cfg), discard()))
+	ts := httptest.NewServer(handlerFor(cfg, discard()))
 	defer ts.Close()
 
 	big := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami","arguments":{"x":"` +
@@ -202,7 +208,7 @@ func TestServeShutsDown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, listener, Handler(testServer(), authn.FromConfig(tokenConfig()), log), log)
+		done <- serve(ctx, listener, handlerFor(tokenConfig(), log), log)
 	}()
 
 	url := "http://" + listener.Addr().String()
@@ -229,5 +235,85 @@ func TestServeShutsDown(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "serving on http") {
 		t.Errorf("log: %s", logs.String())
+	}
+}
+
+// fixedAuth recognises any token, as user, or fails with err.
+type fixedAuth struct {
+	user   string
+	groups []string
+	err    error
+}
+
+func (f fixedAuth) Name() string { return "fixed" }
+
+func (f fixedAuth) Authenticate(context.Context, string) (*authn.Identity, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &authn.Identity{Provider: "fixed", User: f.user, Groups: f.groups}, nil
+}
+
+func status(t *testing.T, url, token string) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequest("POST", url, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body)
+}
+
+func TestPolicyRefusesWith403(t *testing.T) {
+	policy := authn.Policy{"fixed": {Groups: []string{"mcp.user"}}}
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+
+	ts := httptest.NewServer(Handler(testServer(), fixedAuth{user: "intern"}, policy, log, log))
+	defer ts.Close()
+	code, body := status(t, ts.URL+MCPPath, "anything")
+	if code != http.StatusForbidden || !strings.Contains(body, "fixed:intern may not use this server") {
+		t.Errorf("%d %q", code, body)
+	}
+	if !strings.Contains(logs.String(), "access refused") || strings.Contains(logs.String(), "anything") {
+		t.Errorf("log: %s", logs.String())
+	}
+
+	ts2 := httptest.NewServer(Handler(testServer(), fixedAuth{user: "dev", groups: []string{"mcp.user"}}, policy, log, log))
+	defer ts2.Close()
+	cs, err := connect(t, ts2.URL+MCPPath, "anything")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if user := whoami(t, cs); user != "fixed:dev" {
+		t.Errorf("user %q", user)
+	}
+}
+
+func TestProviderFailureIs503(t *testing.T) {
+	ts := httptest.NewServer(Handler(testServer(), fixedAuth{err: errors.New("idp down")}, nil, discard(), discard()))
+	defer ts.Close()
+	if code, _ := status(t, ts.URL+MCPPath, "anything"); code != http.StatusServiceUnavailable {
+		t.Errorf("status %d, want 503", code)
+	}
+}
+
+func TestInvalidTokenChallenge(t *testing.T) {
+	ts := httptest.NewServer(handlerFor(tokenConfig(), discard()))
+	defer ts.Close()
+	req, _ := http.NewRequest("POST", ts.URL+MCPPath, nil)
+	req.Header.Set("Authorization", "Bearer wrong")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if got := resp.Header.Get("WWW-Authenticate"); got != `Bearer error="invalid_token"` {
+		t.Errorf("WWW-Authenticate %q", got)
 	}
 }

@@ -205,7 +205,7 @@ func TestHTTPEndToEnd(t *testing.T) {
 	}
 
 	logs := stderr.String()
-	for _, want := range []string{`"transport":"http"`, `"user":"bob"`, `"tool":"query"`, `"msg":"stopped"`} {
+	for _, want := range []string{`"transport":"http"`, `"user":"token:bob"`, `"tool":"query"`, `"msg":"stopped"`} {
 		if !strings.Contains(logs, want) {
 			t.Errorf("logs lack %s:\n%s", want, logs)
 		}

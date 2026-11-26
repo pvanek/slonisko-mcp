@@ -66,10 +66,11 @@ func (c Chain) Authenticate(ctx context.Context, token string) (*Identity, error
 	return nil, ErrInvalid
 }
 
-// FromConfig builds what cfg asks for: nil when authentication is off.
-func FromConfig(cfg config.Config) Authenticator {
+// FromConfig builds what cfg asks for: no Authenticator when authentication
+// is off.
+func FromConfig(cfg config.Config) (Authenticator, Policy) {
 	if cfg.Auth != config.AuthToken {
-		return nil
+		return nil, nil
 	}
-	return Chain{StaticTokens{Hashes: cfg.Tokens}}
+	return Chain{StaticTokens{Hashes: cfg.Tokens}}, Policy{}
 }
