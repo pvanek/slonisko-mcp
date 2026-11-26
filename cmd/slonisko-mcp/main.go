@@ -17,6 +17,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/pvanek/slonisko-mcp/internal/authn"
 	"github.com/pvanek/slonisko-mcp/internal/config"
 	"github.com/pvanek/slonisko-mcp/internal/db"
 	"github.com/pvanek/slonisko-mcp/internal/httpserver"
@@ -69,7 +70,7 @@ func run() int {
 		"default_database", database.DefaultDatabase(), "auth", cfg.Auth)
 	switch cfg.Transport {
 	case config.TransportHTTP:
-		err = httpserver.Serve(ctx, cfg, httpserver.Handler(server, cfg, sdkLog), log)
+		err = httpserver.Serve(ctx, cfg, httpserver.Handler(server, authn.FromConfig(cfg), sdkLog), log)
 	default:
 		err = server.Run(ctx, &mcp.StdioTransport{})
 	}

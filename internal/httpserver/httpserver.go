@@ -7,8 +7,6 @@ package httpserver
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -19,6 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/pvanek/slonisko-mcp/internal/authn"
 	"github.com/pvanek/slonisko-mcp/internal/config"
 )
 
@@ -38,9 +37,9 @@ const (
 	shutdownTimeout   = 30 * time.Second
 )
 
-// Handler serves server's MCP at MCPPath, behind the authentication cfg asks
-// for, and the health check at HealthPath. log is for the SDK's own logs.
-func Handler(server *mcp.Server, cfg config.Config, log *slog.Logger) http.Handler {
+// Handler serves server's MCP at MCPPath, behind authenticator when there is
+// one, and the health check at HealthPath. log is for the SDK's own logs.
+func Handler(server *mcp.Server, authenticator authn.Authenticator, log *slog.Logger) http.Handler {
 	var handler http.Handler = mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{
@@ -53,10 +52,10 @@ func Handler(server *mcp.Server, cfg config.Config, log *slog.Logger) http.Handl
 			Logger:       log,
 		})
 
-	if cfg.Auth == config.AuthToken {
-		handler = auth.RequireBearerToken(tokenVerifier(cfg.Tokens), &auth.RequireBearerTokenOptions{
+	if authenticator != nil {
+		handler = auth.RequireBearerToken(verifier(authenticator), &auth.RequireBearerTokenOptions{
 			// Static tokens have no expiry; revoking one is removing it
-			// from the configuration.
+			// from the configuration. Tokens that expire say when.
 			AllowMissingExpiration: true,
 		})(handler)
 	}
@@ -70,17 +69,25 @@ func Handler(server *mcp.Server, cfg config.Config, log *slog.Logger) http.Handl
 	return mux
 }
 
-// tokenVerifier knows a token by its SHA-256, which is all the configuration
-// holds. Looking the hash up in a map leaks no timing worth having: an
-// attacker learns about hashes of their own guesses, not about any token.
-func tokenVerifier(tokens map[string]string) auth.TokenVerifier {
-	return func(_ context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
-		sum := sha256.Sum256([]byte(token))
-		user, ok := tokens[hex.EncodeToString(sum[:])]
-		if !ok {
-			return nil, fmt.Errorf("%w: unknown token", auth.ErrInvalidToken)
+// IdentityKey is where TokenInfo.Extra holds the caller's *authn.Identity.
+const IdentityKey = "identity"
+
+// verifier adapts an Authenticator to the SDK's bearer token middleware,
+// which hands the TokenInfo on to the tools.
+func verifier(a authn.Authenticator) auth.TokenVerifier {
+	return func(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
+		id, err := a.Authenticate(ctx, token)
+		if errors.Is(err, authn.ErrInvalid) || errors.Is(err, authn.ErrNotMine) {
+			return nil, fmt.Errorf("%w: %v", auth.ErrInvalidToken, err)
 		}
-		return &auth.TokenInfo{UserID: user}, nil
+		if err != nil {
+			return nil, err
+		}
+		return &auth.TokenInfo{
+			UserID:     id.User,
+			Expiration: id.Expires,
+			Extra:      map[string]any{IdentityKey: id},
+		}, nil
 	}
 }
 

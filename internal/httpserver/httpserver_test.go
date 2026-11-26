@@ -19,6 +19,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/pvanek/slonisko-mcp/internal/authn"
 	"github.com/pvanek/slonisko-mcp/internal/config"
 )
 
@@ -95,7 +96,7 @@ func whoami(t *testing.T, cs *mcp.ClientSession) string {
 }
 
 func TestTokenIdentifiesTheUser(t *testing.T) {
-	ts := httptest.NewServer(Handler(testServer(), tokenConfig(), discard()))
+	ts := httptest.NewServer(Handler(testServer(), authn.FromConfig(tokenConfig()), discard()))
 	defer ts.Close()
 
 	cs, err := connect(t, ts.URL+MCPPath, aliceToken)
@@ -108,7 +109,7 @@ func TestTokenIdentifiesTheUser(t *testing.T) {
 }
 
 func TestRequestsWithoutAValidTokenAreRefused(t *testing.T) {
-	ts := httptest.NewServer(Handler(testServer(), tokenConfig(), discard()))
+	ts := httptest.NewServer(Handler(testServer(), authn.FromConfig(tokenConfig()), discard()))
 	defer ts.Close()
 
 	for name, header := range map[string]string{
@@ -143,7 +144,7 @@ func TestRequestsWithoutAValidTokenAreRefused(t *testing.T) {
 
 func TestNoAuthentication(t *testing.T) {
 	cfg := config.Config{Transport: config.TransportHTTP, Auth: config.AuthNone}
-	ts := httptest.NewServer(Handler(testServer(), cfg, discard()))
+	ts := httptest.NewServer(Handler(testServer(), authn.FromConfig(cfg), discard()))
 	defer ts.Close()
 
 	cs, err := connect(t, ts.URL+MCPPath, "")
@@ -156,7 +157,7 @@ func TestNoAuthentication(t *testing.T) {
 }
 
 func TestHealthNeedsNoToken(t *testing.T) {
-	ts := httptest.NewServer(Handler(testServer(), tokenConfig(), discard()))
+	ts := httptest.NewServer(Handler(testServer(), authn.FromConfig(tokenConfig()), discard()))
 	defer ts.Close()
 
 	resp, err := http.Get(ts.URL + HealthPath)
@@ -172,7 +173,7 @@ func TestHealthNeedsNoToken(t *testing.T) {
 
 func TestLargeRequestsAreRefused(t *testing.T) {
 	cfg := config.Config{Transport: config.TransportHTTP, Auth: config.AuthNone}
-	ts := httptest.NewServer(Handler(testServer(), cfg, discard()))
+	ts := httptest.NewServer(Handler(testServer(), authn.FromConfig(cfg), discard()))
 	defer ts.Close()
 
 	big := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami","arguments":{"x":"` +
@@ -201,7 +202,7 @@ func TestServeShutsDown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, listener, Handler(testServer(), tokenConfig(), log), log)
+		done <- serve(ctx, listener, Handler(testServer(), authn.FromConfig(tokenConfig()), log), log)
 	}()
 
 	url := "http://" + listener.Addr().String()
