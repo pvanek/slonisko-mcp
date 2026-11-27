@@ -50,8 +50,8 @@ func TestDefaults(t *testing.T) {
 	if cfg.Transport != TransportStdio {
 		t.Errorf("Transport = %q, want stdio", cfg.Transport)
 	}
-	if cfg.Auth != AuthNone {
-		t.Errorf("Auth = %q, want none", cfg.Auth)
+	if len(cfg.Authenticators) != 0 {
+		t.Errorf("Authenticators = %v, want none", cfg.Authenticators)
 	}
 	if cfg.DatabaseURL != dbURL {
 		t.Errorf("DatabaseURL = %q", cfg.DatabaseURL)
@@ -95,8 +95,8 @@ func TestHTTPDefaultsToTokens(t *testing.T) {
 		"SLONISKO_MCP_TRANSPORT=http",
 		"SLONISKO_MCP_TOKENS=alice:"+aliceHash+", bob:"+strings.ToUpper(bobHash))
 
-	if cfg.Auth != AuthToken {
-		t.Errorf("Auth = %q, want token", cfg.Auth)
+	if len(cfg.Authenticators) != 1 || cfg.Authenticators[0].Type != AuthTypeToken {
+		t.Errorf("Authenticators = %v, want the token one", cfg.Authenticators)
 	}
 	if cfg.Listen != "127.0.0.1:8080" {
 		t.Errorf("Listen = %q", cfg.Listen)

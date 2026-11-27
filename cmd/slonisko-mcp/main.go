@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -67,12 +68,17 @@ func run() int {
 	defer stop()
 
 	log.Info("starting", "version", version.String(), "transport", cfg.Transport,
-		"default_database", database.DefaultDatabase(), "auth", cfg.Auth)
+		"default_database", database.DefaultDatabase(), "auth", authNames(cfg))
 	switch cfg.Transport {
 	case config.TransportHTTP:
-		authenticator, policy := authn.FromConfig(cfg)
-		handler := httpserver.Handler(server, authenticator, policy, log, sdkLog)
-		err = httpserver.Serve(ctx, cfg, handler, log)
+		var authenticator authn.Authenticator
+		var policy authn.Policy
+		authenticator, policy, err = authn.FromConfig(cfg)
+		if err != nil {
+			log.Error("configuration", "error", err)
+			return 2
+		}
+		err = httpserver.Serve(ctx, cfg, httpserver.Handler(server, authenticator, policy, log, sdkLog), log)
 	default:
 		err = server.Run(ctx, &mcp.StdioTransport{})
 	}
@@ -92,4 +98,16 @@ func newLogger(json bool, level slog.Level) *slog.Logger {
 		return slog.New(slog.NewJSONHandler(os.Stderr, opts))
 	}
 	return slog.New(slog.NewTextHandler(os.Stderr, opts))
+}
+
+// authNames lists the authenticators for the log, "none" when there are none.
+func authNames(cfg config.Config) string {
+	if len(cfg.Authenticators) == 0 {
+		return config.AuthNone
+	}
+	var names []string
+	for _, a := range cfg.Authenticators {
+		names = append(names, a.Name)
+	}
+	return strings.Join(names, ",")
 }

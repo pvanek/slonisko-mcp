@@ -51,14 +51,17 @@ func testServer() *mcp.Server {
 
 func tokenConfig() config.Config {
 	return config.Config{
-		Transport: config.TransportHTTP,
-		Auth:      config.AuthToken,
-		Tokens:    map[string]string{hashOf(aliceToken): "alice"},
+		Transport:      config.TransportHTTP,
+		Authenticators: []config.Authenticator{{Name: "token", Type: config.AuthTypeToken}},
+		Tokens:         map[string]string{hashOf(aliceToken): "alice"},
 	}
 }
 
 func handlerFor(cfg config.Config, log *slog.Logger) http.Handler {
-	a, p := authn.FromConfig(cfg)
+	a, p, err := authn.FromConfig(cfg)
+	if err != nil {
+		panic(err)
+	}
 	return Handler(testServer(), a, p, log, log)
 }
 
@@ -149,7 +152,7 @@ func TestRequestsWithoutAValidTokenAreRefused(t *testing.T) {
 }
 
 func TestNoAuthentication(t *testing.T) {
-	cfg := config.Config{Transport: config.TransportHTTP, Auth: config.AuthNone}
+	cfg := config.Config{Transport: config.TransportHTTP}
 	ts := httptest.NewServer(handlerFor(cfg, discard()))
 	defer ts.Close()
 
@@ -178,7 +181,7 @@ func TestHealthNeedsNoToken(t *testing.T) {
 }
 
 func TestLargeRequestsAreRefused(t *testing.T) {
-	cfg := config.Config{Transport: config.TransportHTTP, Auth: config.AuthNone}
+	cfg := config.Config{Transport: config.TransportHTTP}
 	ts := httptest.NewServer(handlerFor(cfg, discard()))
 	defer ts.Close()
 

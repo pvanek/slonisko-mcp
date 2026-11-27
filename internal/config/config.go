@@ -29,14 +29,6 @@ const (
 	TransportHTTP  Transport = "http"
 )
 
-// AuthMode is how HTTP clients prove who they are.
-type AuthMode string
-
-const (
-	AuthNone  AuthMode = "none"
-	AuthToken AuthMode = "token"
-)
-
 // Config is the whole configuration of one server instance. It serves every
 // database on one PostgreSQL server that its role may connect to.
 type Config struct {
@@ -52,11 +44,16 @@ type Config struct {
 	// together, so that touching many databases cannot exhaust the server.
 	MaxConnections int
 
-	Auth AuthMode
+	// Authenticators are asked in this order who an HTTP caller is; with
+	// none, HTTP is open, which only a loopback address allows.
+	Authenticators []Authenticator
 	// Tokens maps the hex SHA-256 of a bearer token to the user it belongs
-	// to. Only hashes are configured, so a leaked configuration does not
-	// leak working tokens.
+	// to, for the token authenticator. Only hashes are configured, so a
+	// leaked configuration does not leak working tokens.
 	Tokens map[string]string
+	// PublicURL is the server's address as its clients see it, behind
+	// whatever terminates TLS: what OAuth metadata names it by.
+	PublicURL string
 
 	Limits Limits
 }
@@ -92,6 +89,7 @@ const (
 	envAuth             = Prefix + "AUTH"
 	envTokens           = Prefix + "TOKENS"
 	envTokensFile       = Prefix + "TOKENS_FILE"
+	envPublicURL        = Prefix + "PUBLIC_URL"
 	envStatementTimeout = Prefix + "STATEMENT_TIMEOUT"
 	envMaxRows          = Prefix + "MAX_ROWS"
 	envMaxBytes         = Prefix + "MAX_BYTES"
@@ -100,7 +98,7 @@ const (
 
 var known = map[string]bool{
 	envTransport: true, envListen: true, envDatabaseURL: true, envMaxConnections: true, envAuth: true,
-	envTokens: true, envTokensFile: true, envStatementTimeout: true,
+	envTokens: true, envTokensFile: true, envPublicURL: true, envStatementTimeout: true,
 	envMaxRows: true, envMaxBytes: true, envMaxCost: true,
 }
 
@@ -114,10 +112,21 @@ func FromEnvironment() (Config, error) {
 // problems are reported together, so a deployment is fixed in one go.
 func Load(environ []string, readFile func(string) ([]byte, error)) (Config, error) {
 	env := map[string]string{}
+	authVars := map[string]map[string]string{}
 	var errs []error
 	for _, kv := range environ {
 		key, value, _ := strings.Cut(kv, "=")
 		if !strings.HasPrefix(key, Prefix) {
+			continue
+		}
+		// An authenticator's own variables; which are known depends on
+		// its type, so loadAuth checks them.
+		if rest, ok := strings.CutPrefix(key, authVarPrefix); ok {
+			name, setting, _ := strings.Cut(rest, "_")
+			if authVars[name] == nil {
+				authVars[name] = map[string]string{}
+			}
+			authVars[name][setting] = value
 			continue
 		}
 		// A misspelt limit would otherwise be ignored and its default used
@@ -160,80 +169,13 @@ func Load(environ []string, readFile func(string) ([]byte, error)) (Config, erro
 		}
 	}
 
-	errs = append(errs, loadAuth(&cfg, env, readFile)...)
+	errs = append(errs, loadAuth(&cfg, env, authVars, readFile)...)
 	errs = append(errs, loadLimits(&cfg.Limits, env)...)
 
 	if len(errs) > 0 {
 		return Config{}, errors.Join(errs...)
 	}
 	return cfg, nil
-}
-
-func loadAuth(cfg *Config, env map[string]string, readFile func(string) ([]byte, error)) []error {
-	var errs []error
-
-	defaultAuth := AuthNone
-	if cfg.Transport == TransportHTTP {
-		defaultAuth = AuthToken
-	}
-	cfg.Auth = AuthMode(orDefault(env[envAuth], string(defaultAuth)))
-
-	switch cfg.Auth {
-	case AuthNone, AuthToken:
-	default:
-		return append(errs, fmt.Errorf("%s: %q is neither %q nor %q",
-			envAuth, cfg.Auth, AuthNone, AuthToken))
-	}
-
-	var tokenSpecs []string
-	if s := env[envTokens]; s != "" {
-		tokenSpecs = append(tokenSpecs, strings.Split(s, ",")...)
-	}
-	if path := env[envTokensFile]; path != "" {
-		lines, err := readTokensFile(path, readFile)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", envTokensFile, err))
-		}
-		tokenSpecs = append(tokenSpecs, lines...)
-	}
-
-	if cfg.Transport == TransportStdio {
-		// Whoever can start the process already has everything it would
-		// protect, so tokens there are a misunderstanding worth reporting.
-		if cfg.Auth != AuthNone || len(tokenSpecs) > 0 {
-			errs = append(errs, fmt.Errorf("%s: the stdio transport takes no authentication", envAuth))
-		}
-		return errs
-	}
-
-	if cfg.Auth == AuthNone {
-		if !isLoopback(cfg.Listen) {
-			errs = append(errs, fmt.Errorf("%s=%s is only allowed when %s is a loopback address, not %q",
-				envAuth, AuthNone, envListen, cfg.Listen))
-		}
-		if len(tokenSpecs) > 0 {
-			errs = append(errs, fmt.Errorf("%s=%s, but tokens are configured", envAuth, AuthNone))
-		}
-		return errs
-	}
-
-	cfg.Tokens = map[string]string{}
-	for _, spec := range tokenSpecs {
-		user, hash, err := parseToken(spec)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("token %q: %w", redactToken(spec), err))
-			continue
-		}
-		if other, dup := cfg.Tokens[hash]; dup {
-			errs = append(errs, fmt.Errorf("token of %q: same hash as %q's", user, other))
-			continue
-		}
-		cfg.Tokens[hash] = user
-	}
-	if len(cfg.Tokens) == 0 && len(errs) == 0 {
-		errs = append(errs, fmt.Errorf("%s=%s needs %s or %s", envAuth, AuthToken, envTokens, envTokensFile))
-	}
-	return errs
 }
 
 var (

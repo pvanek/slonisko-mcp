@@ -10,6 +10,7 @@ package authn
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/pvanek/slonisko-mcp/internal/config"
@@ -66,11 +67,24 @@ func (c Chain) Authenticate(ctx context.Context, token string) (*Identity, error
 	return nil, ErrInvalid
 }
 
-// FromConfig builds what cfg asks for: no Authenticator when authentication
-// is off.
-func FromConfig(cfg config.Config) (Authenticator, Policy) {
-	if cfg.Auth != config.AuthToken {
-		return nil, nil
+// FromConfig builds the chain and the policy cfg asks for: no Authenticator
+// when authentication is off.
+func FromConfig(cfg config.Config) (Authenticator, Policy, error) {
+	if len(cfg.Authenticators) == 0 {
+		return nil, nil, nil
 	}
-	return Chain{StaticTokens{Hashes: cfg.Tokens}}, Policy{}
+	var chain Chain
+	policy := Policy{}
+	for _, a := range cfg.Authenticators {
+		switch a.Type {
+		case config.AuthTypeToken:
+			chain = append(chain, StaticTokens{Hashes: cfg.Tokens})
+		default:
+			return nil, nil, fmt.Errorf("authenticator %s: type %s is not implemented yet", a.Name, a.Type)
+		}
+		if !a.Allow.Everyone && (len(a.Allow.Users) > 0 || len(a.Allow.Groups) > 0) {
+			policy[a.Name] = Rule{Users: a.Allow.Users, Groups: a.Allow.Groups}
+		}
+	}
+	return chain, policy, nil
 }

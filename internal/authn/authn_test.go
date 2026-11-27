@@ -9,6 +9,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"testing"
+
+	"github.com/pvanek/slonisko-mcp/internal/config"
 )
 
 func hashOf(token string) string {
@@ -74,5 +76,27 @@ func TestChain(t *testing.T) {
 	}
 	if _, err := (Chain{}).Authenticate(ctx, "a:alice"); !errors.Is(err, ErrInvalid) {
 		t.Errorf("empty chain: %v", err)
+	}
+}
+
+func TestFromConfig(t *testing.T) {
+	a, p, err := FromConfig(config.Config{})
+	if a != nil || p != nil || err != nil {
+		t.Errorf("no authenticators: %v, %v, %v", a, p, err)
+	}
+
+	cfg := config.Config{
+		Authenticators: []config.Authenticator{{Name: "token", Type: config.AuthTypeToken}},
+		Tokens:         map[string]string{hashOf("t"): "alice"},
+	}
+	a, p, err = FromConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, err := a.Authenticate(context.Background(), "t"); err != nil || id.Name() != "token:alice" {
+		t.Errorf("%+v, %v", id, err)
+	}
+	if len(p) != 0 {
+		t.Errorf("policy %v: static tokens need no rule", p)
 	}
 }
