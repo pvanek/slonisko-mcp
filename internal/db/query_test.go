@@ -132,10 +132,11 @@ func TestQueryByteCap(t *testing.T) {
 	if len(res.Rows) != 3 || res.Truncated != TruncatedByBytes {
 		t.Errorf("%d rows, truncated %q; want 3, bytes", len(res.Rows), res.Truncated)
 	}
-	// Stopped halfway, the connection is closed rather than reused.
-	if open, _ := d.pool.stats(); open != 0 {
-		t.Errorf("%d connections open after a cut-off fetch", open)
-	}
+	// Stopped halfway, the connection is either closed, when the cut-off
+	// interrupted the server's rows, or rolled back clean and kept, when
+	// they had all arrived already: which one is a race. Either way none
+	// may be left in use.
+	checkPoolClean(t, d)
 	// And the next query is fine.
 	if _, err := d.Query(testContext(t), "", "SELECT 1"); err != nil {
 		t.Error(err)
