@@ -212,7 +212,9 @@ func loadAuthenticator(name string, settings map[string]string) (Authenticator, 
 	}
 
 	o := &a.OIDC
-	o.Issuer = strings.TrimSuffix(settings["ISSUER"], "/")
+	// Exactly as given: issuers are compared as strings, and some, Auth0's
+	// among them, end in a slash.
+	o.Issuer = settings["ISSUER"]
 	if err := checkURL(o.Issuer); err != nil {
 		errs = append(errs, fmt.Errorf("%s: %w", v("ISSUER"), err))
 	}

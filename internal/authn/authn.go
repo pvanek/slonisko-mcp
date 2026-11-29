@@ -79,6 +79,8 @@ func FromConfig(cfg config.Config) (Authenticator, Policy, error) {
 		switch a.Type {
 		case config.AuthTypeToken:
 			chain = append(chain, StaticTokens{Hashes: cfg.Tokens})
+		case config.AuthTypeOIDC:
+			chain = append(chain, NewOIDC(a.Name, a.OIDC))
 		default:
 			return nil, nil, fmt.Errorf("authenticator %s: type %s is not implemented yet", a.Name, a.Type)
 		}
