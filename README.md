@@ -101,7 +101,43 @@ claude mcp add --transport http postgres https://mcp.example.com/mcp \
 ```
 
 Every tool call is logged, as JSON on HTTP, with the user whose token made
-it. Revoking a token is removing its line and restarting.
+it, as `token:alice`. Revoking a token is removing its line and restarting.
+
+### Signing in with an identity provider
+
+Besides static tokens, the server takes the access tokens of an OpenID
+Connect provider: Microsoft Entra ID, Keycloak, Okta, Auth0 and the like.
+Authenticators are named in `SLONISKO_MCP_AUTH` and asked in that order;
+`token` is the static tokens, any other name is configured by its own
+variables:
+
+```sh
+SLONISKO_MCP_PUBLIC_URL=https://mcp.example.com
+SLONISKO_MCP_AUTH=token,corp
+SLONISKO_MCP_AUTH_CORP_TYPE=oidc
+SLONISKO_MCP_AUTH_CORP_ISSUER=https://idp.example.com/realms/corp
+SLONISKO_MCP_AUTH_CORP_AUDIENCE=slonisko-mcp
+SLONISKO_MCP_AUTH_CORP_ALLOW_GROUPS=mcp-users
+```
+
+A token is accepted when the provider signed it, it has not expired, and
+its `aud` names this server; its user then has to be allowed. A provider
+vouches for a whole organisation, so who may use the server must be said:
+by `ALLOW_USERS`, `ALLOW_GROUPS`, or `ALLOW_ALL=true`. Users appear as
+`corp:alice@example.com`.
+
+The server then tells OAuth clients where to sign in: a 401 points them to
+`/.well-known/oauth-protected-resource/mcp`, which names the first OIDC
+provider of the chain. Claude Code follows it; with a provider that has no
+dynamic client registration, give it the client ID registered there:
+
+```sh
+claude mcp add --transport http --client-id <client-id> --callback-port 8765 \
+  postgres https://mcp.example.com/mcp
+```
+
+If the provider is unreachable, requests with its tokens get 503 and the
+server keeps running; static tokens go on working.
 
 ## The container image
 
@@ -156,9 +192,25 @@ limit can be switched off.
 | `SLONISKO_MCP_MAX_COST` | `1e6` | planner total cost |
 | `SLONISKO_MCP_TRANSPORT` | `stdio` | or `http` |
 | `SLONISKO_MCP_LISTEN` | `127.0.0.1:8080` | where HTTP listens |
-| `SLONISKO_MCP_AUTH` | `token` on HTTP | `none` is allowed only on a loopback address |
+| `SLONISKO_MCP_AUTH` | `token` on HTTP | authenticators in order, or `none`, allowed only on a loopback address |
 | `SLONISKO_MCP_TOKENS` | | `user:sha256,user:sha256,…` |
 | `SLONISKO_MCP_TOKENS_FILE` | | one `user:sha256` per line, `#` for comments |
+| `SLONISKO_MCP_PUBLIC_URL` | | the address clients use; required with an OIDC authenticator |
+
+An OIDC authenticator named `corp` is configured by
+`SLONISKO_MCP_AUTH_CORP_…`:
+
+| Setting | Default | |
+|---|---|---|
+| `TYPE` | required | `oidc` |
+| `ISSUER` | required | the provider's issuer URL, exactly as its tokens have it |
+| `AUDIENCE` | required | this server's identifiers at the provider, comma-separated |
+| `USER_CLAIM` | `preferred_username` | the claim naming the user |
+| `GROUPS_CLAIM` | `groups` | the claim with groups or roles, e.g. `roles` |
+| `ALGORITHMS` | `RS256` | accepted signature algorithms; asymmetric only |
+| `SCOPES` | | scopes clients should ask for |
+| `ALLOW_USERS`, `ALLOW_GROUPS` | | who may use the server |
+| `ALLOW_ALL` | `false` | `true` lets everyone the provider vouches for in |
 
 ## Licence
 
