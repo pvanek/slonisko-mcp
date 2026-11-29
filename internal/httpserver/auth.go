@@ -26,13 +26,14 @@ type identityKey struct{}
 // rest itself: 401 for no token or a bad one, 403 for a known caller who is
 // not allowed, 503 when an identity provider cannot be asked. The SDK's own
 // middleware, which only knows 401, then just picks up the identity.
-func requireIdentity(a authn.Authenticator, p authn.Policy, log *slog.Logger) func(http.Handler) http.Handler {
+func requireIdentity(a authn.Authenticator, p authn.Policy, meta *resourceMetadata,
+	log *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			token, ok := bearerToken(r)
 			if !ok {
 				// RFC 6750: no error code when no credentials were sent.
-				w.Header().Set("WWW-Authenticate", "Bearer")
+				w.Header().Set("WWW-Authenticate", meta.challenge(""))
 				http.Error(w, "a bearer token is required", http.StatusUnauthorized)
 				return
 			}
@@ -40,7 +41,7 @@ func requireIdentity(a authn.Authenticator, p authn.Policy, log *slog.Logger) fu
 			id, err := a.Authenticate(r.Context(), token)
 			switch {
 			case errors.Is(err, authn.ErrInvalid) || errors.Is(err, authn.ErrNotMine):
-				w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+				w.Header().Set("WWW-Authenticate", meta.challenge("invalid_token"))
 				http.Error(w, "the token is not valid", http.StatusUnauthorized)
 				return
 			case err != nil:

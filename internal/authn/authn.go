@@ -90,3 +90,27 @@ func FromConfig(cfg config.Config) (Authenticator, Policy, error) {
 	}
 	return chain, policy, nil
 }
+
+// AuthorizationServer is an authenticator whose users sign in at an OAuth
+// authorization server, one that clients can be sent to for a token.
+type AuthorizationServer interface {
+	Authenticator
+	Issuer() string
+	Scopes() []string
+}
+
+// FirstAuthorizationServer finds the authorization server to advertise to
+// clients: the first in a chain. Clients take one, so the others of a chain
+// can only be used with tokens got some other way.
+func FirstAuthorizationServer(a Authenticator) (AuthorizationServer, bool) {
+	if chain, ok := a.(Chain); ok {
+		for _, link := range chain {
+			if as, ok := FirstAuthorizationServer(link); ok {
+				return as, true
+			}
+		}
+		return nil, false
+	}
+	as, ok := a.(AuthorizationServer)
+	return as, ok
+}

@@ -7,13 +7,16 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -224,3 +227,95 @@ func TestHTTPEndToEnd(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// With an OIDC provider that cannot be reached, the server still starts,
+// tells clients where to sign in, and answers the provider's tokens with 503
+// rather than turning them away as invalid.
+func TestOIDCProviderDownEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the binary")
+	}
+	bin := buildBinary(t)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
+
+	const issuer = "http://127.0.0.1:1/tenant/v2.0"
+	cmd := exec.Command(bin)
+	cmd.Env = environ(
+		"SLONISKO_MCP_DB_URL=postgres://nobody@127.0.0.1:1/app",
+		"SLONISKO_MCP_TRANSPORT=http",
+		"SLONISKO_MCP_LISTEN="+addr,
+		"SLONISKO_MCP_PUBLIC_URL=https://mcp.example.com",
+		"SLONISKO_MCP_AUTH=corp",
+		"SLONISKO_MCP_AUTH_CORP_TYPE=oidc",
+		"SLONISKO_MCP_AUTH_CORP_ISSUER="+issuer,
+		"SLONISKO_MCP_AUTH_CORP_AUDIENCE=api://slonisko-mcp",
+		"SLONISKO_MCP_AUTH_CORP_ALLOW_ALL=true",
+	)
+	var stderr syncBuffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cmd.Process.Signal(syscall.SIGTERM)
+		cmd.Wait()
+	}()
+
+	base := "http://" + addr
+	var resp *http.Response
+	for range 100 {
+		if resp, err = http.Get(base + "/.well-known/oauth-protected-resource/mcp"); err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatalf("server did not come up: %v\n%s", err, stderr.String())
+	}
+	var doc map[string]any
+	json.NewDecoder(resp.Body).Decode(&doc)
+	resp.Body.Close()
+	if doc["resource"] != "https://mcp.example.com/mcp" {
+		t.Errorf("metadata %v", doc)
+	}
+
+	part := func(v any) string { b, _ := json.Marshal(v); return base64.RawURLEncoding.EncodeToString(b) }
+	token := part(map[string]string{"alg": "RS256", "typ": "JWT"}) + "." +
+		part(map[string]any{"iss": issuer, "aud": "api://slonisko-mcp"}) + ".c2lnbmF0dXJl"
+	req, _ := http.NewRequest("POST", base+"/mcp", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("status %d, want 503\n%s", resp.StatusCode, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), `"auth":"corp"`) || !strings.Contains(stderr.String(), "discovering") {
+		t.Errorf("logs:\n%s", stderr.String())
+	}
+}
+
+// syncBuffer is a bytes.Buffer that may be read while a process writes it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}

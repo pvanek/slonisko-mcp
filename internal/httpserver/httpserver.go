@@ -36,11 +36,24 @@ const (
 	shutdownTimeout   = 30 * time.Second
 )
 
-// Handler serves server's MCP at MCPPath, behind authenticator and policy
-// when there is an authenticator, and the health check at HealthPath. sdkLog
-// is for the SDK's own logs, log for ours.
-func Handler(server *mcp.Server, authenticator authn.Authenticator, policy authn.Policy,
-	log, sdkLog *slog.Logger) http.Handler {
+// Options are what Handler needs besides the MCP server.
+type Options struct {
+	// Authenticator, when there is one, must know every request's token,
+	// and Policy allow its caller.
+	Authenticator authn.Authenticator
+	Policy        authn.Policy
+	// PublicURL is the server's address as clients see it; with an
+	// authenticator that has an authorization server, it is advertised as
+	// an OAuth protected resource.
+	PublicURL string
+	// Log is for our logs, SDKLog for the SDK's.
+	Log, SDKLog *slog.Logger
+}
+
+// Handler serves server's MCP at MCPPath, behind the authentication opts
+// asks for, the health check at HealthPath and, when clients can be sent to
+// sign in somewhere, the protected resource metadata that tells them where.
+func Handler(server *mcp.Server, opts Options) (http.Handler, error) {
 	var handler http.Handler = mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{
@@ -50,25 +63,34 @@ func Handler(server *mcp.Server, authenticator authn.Authenticator, policy authn
 			// Plain JSON rather than an event stream: no tool here
 			// streams, and proxies handle JSON better.
 			JSONResponse: true,
-			Logger:       sdkLog,
+			Logger:       opts.SDKLog,
 		})
 
-	if authenticator != nil {
+	mux := http.NewServeMux()
+	var meta *resourceMetadata
+	if as, ok := authn.FirstAuthorizationServer(opts.Authenticator); ok {
+		var err error
+		if meta, err = newResourceMetadata(opts.PublicURL, as); err != nil {
+			return nil, err
+		}
+		meta.register(mux)
+	}
+
+	if opts.Authenticator != nil {
 		handler = auth.RequireBearerToken(identityVerifier, &auth.RequireBearerTokenOptions{
 			// Static tokens have no expiry; revoking one is removing it
 			// from the configuration. Tokens that expire say when.
 			AllowMissingExpiration: true,
 		})(handler)
-		handler = requireIdentity(authenticator, policy, log)(handler)
+		handler = requireIdentity(opts.Authenticator, opts.Policy, meta, opts.Log)(handler)
 	}
 
-	mux := http.NewServeMux()
 	mux.Handle(MCPPath, limitBody(handler))
 	mux.HandleFunc("GET "+HealthPath, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok\n"))
 	})
-	return mux
+	return mux, nil
 }
 
 func limitBody(next http.Handler) http.Handler {

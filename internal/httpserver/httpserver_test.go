@@ -62,7 +62,15 @@ func handlerFor(cfg config.Config, log *slog.Logger) http.Handler {
 	if err != nil {
 		panic(err)
 	}
-	return Handler(testServer(), a, p, log, log)
+	return mustHandler(Options{Authenticator: a, Policy: p, Log: log, SDKLog: log})
+}
+
+func mustHandler(opts Options) http.Handler {
+	h, err := Handler(testServer(), opts)
+	if err != nil {
+		panic(err)
+	}
+	return h
 }
 
 func discard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -277,7 +285,7 @@ func TestPolicyRefusesWith403(t *testing.T) {
 	var logs bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&logs, nil))
 
-	ts := httptest.NewServer(Handler(testServer(), fixedAuth{user: "intern"}, policy, log, log))
+	ts := httptest.NewServer(mustHandler(Options{Authenticator: fixedAuth{user: "intern"}, Policy: policy, Log: log, SDKLog: log}))
 	defer ts.Close()
 	code, body := status(t, ts.URL+MCPPath, "anything")
 	if code != http.StatusForbidden || !strings.Contains(body, "fixed:intern may not use this server") {
@@ -287,7 +295,7 @@ func TestPolicyRefusesWith403(t *testing.T) {
 		t.Errorf("log: %s", logs.String())
 	}
 
-	ts2 := httptest.NewServer(Handler(testServer(), fixedAuth{user: "dev", groups: []string{"mcp.user"}}, policy, log, log))
+	ts2 := httptest.NewServer(mustHandler(Options{Authenticator: fixedAuth{user: "dev", groups: []string{"mcp.user"}}, Policy: policy, Log: log, SDKLog: log}))
 	defer ts2.Close()
 	cs, err := connect(t, ts2.URL+MCPPath, "anything")
 	if err != nil {
@@ -299,7 +307,7 @@ func TestPolicyRefusesWith403(t *testing.T) {
 }
 
 func TestProviderFailureIs503(t *testing.T) {
-	ts := httptest.NewServer(Handler(testServer(), fixedAuth{err: errors.New("idp down")}, nil, discard(), discard()))
+	ts := httptest.NewServer(mustHandler(Options{Authenticator: fixedAuth{err: errors.New("idp down")}, Policy: nil, Log: discard(), SDKLog: discard()}))
 	defer ts.Close()
 	if code, _ := status(t, ts.URL+MCPPath, "anything"); code != http.StatusServiceUnavailable {
 		t.Errorf("status %d, want 503", code)

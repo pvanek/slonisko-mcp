@@ -78,7 +78,14 @@ func run() int {
 			log.Error("configuration", "error", err)
 			return 2
 		}
-		err = httpserver.Serve(ctx, cfg, httpserver.Handler(server, authenticator, policy, log, sdkLog), log)
+		handler, herr := httpserver.Handler(server, httpserver.Options{
+			Authenticator: authenticator, Policy: policy, PublicURL: cfg.PublicURL, Log: log, SDKLog: sdkLog,
+		})
+		if herr != nil {
+			log.Error("configuration", "error", herr)
+			return 2
+		}
+		err = httpserver.Serve(ctx, cfg, handler, log)
 	default:
 		err = server.Run(ctx, &mcp.StdioTransport{})
 	}
