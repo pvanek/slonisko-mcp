@@ -52,6 +52,12 @@ type OIDC struct {
 	// Scopes are what clients are told to ask for, in the server's OAuth
 	// metadata.
 	Scopes []string
+	// RequiredScopes must all be in a token's scp or scope claim. Access
+	// tokens carry their scopes; ID tokens, which may share an audience
+	// with them, carry none, so this is what tells the two apart. The
+	// values are as tokens have them, which need not be as clients ask
+	// for them: Entra issues mcp.access for api://…/mcp.access.
+	RequiredScopes []string
 }
 
 // Allow is who of those an authenticator vouches for may use the server.
@@ -77,7 +83,8 @@ var (
 // authenticator takes.
 var oidcSettings = map[string]bool{
 	"TYPE": true, "ISSUER": true, "AUDIENCE": true, "USER_CLAIM": true, "GROUPS_CLAIM": true,
-	"ALGORITHMS": true, "SCOPES": true, "ALLOW_USERS": true, "ALLOW_GROUPS": true, "ALLOW_ALL": true,
+	"ALGORITHMS": true, "SCOPES": true, "REQUIRE_SCOPE": true,
+	"ALLOW_USERS": true, "ALLOW_GROUPS": true, "ALLOW_ALL": true,
 }
 
 // loadAuth reads SLONISKO_MCP_AUTH, the token variables, and the variables
@@ -233,6 +240,7 @@ func loadAuthenticator(name string, settings map[string]string) (Authenticator, 
 		}
 	}
 	o.Scopes = strings.Fields(strings.ReplaceAll(settings["SCOPES"], ",", " "))
+	o.RequiredScopes = strings.Fields(strings.ReplaceAll(settings["REQUIRE_SCOPE"], ",", " "))
 
 	a.Allow.Users = list(settings["ALLOW_USERS"])
 	a.Allow.Groups = list(settings["ALLOW_GROUPS"])

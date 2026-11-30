@@ -23,8 +23,9 @@ type identityKey struct{}
 
 // requireIdentity lets through only requests whose bearer token an
 // authenticator knows and whose identity the policy allows. It answers the
-// rest itself: 401 for no token or a bad one, 403 for a known caller who is
-// not allowed, 503 when an identity provider cannot be asked. The SDK's own
+// rest itself: 401 for no token or a bad one, 403 for a token without a
+// required scope and for a known caller who is not allowed, 503 when an
+// identity provider cannot be asked. The SDK's own
 // middleware, which only knows 401, then just picks up the identity.
 func requireIdentity(a authn.Authenticator, p authn.Policy, meta *resourceMetadata,
 	log *slog.Logger) func(http.Handler) http.Handler {
@@ -43,6 +44,11 @@ func requireIdentity(a authn.Authenticator, p authn.Policy, meta *resourceMetada
 			case errors.Is(err, authn.ErrInvalid) || errors.Is(err, authn.ErrNotMine):
 				w.Header().Set("WWW-Authenticate", meta.challenge("invalid_token"))
 				http.Error(w, "the token is not valid", http.StatusUnauthorized)
+				return
+			case errors.Is(err, authn.ErrInsufficientScope):
+				// RFC 6750: 403, with the scope to sign in for again.
+				w.Header().Set("WWW-Authenticate", meta.challenge("insufficient_scope"))
+				http.Error(w, err.Error(), http.StatusForbidden)
 				return
 			case err != nil:
 				log.WarnContext(r.Context(), "authentication failed", "error", err)

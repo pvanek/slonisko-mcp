@@ -85,11 +85,21 @@ func (o *OIDC) Authenticate(ctx context.Context, token string) (*Identity, error
 	if err := t.Claims(&claims); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
+
+	// Providers name the claim scp (Entra, Okta) or scope (RFC 9068,
+	// Keycloak, Auth0), as a string of names or a list.
+	scopes := append(stringsClaim(claims["scp"]), stringsClaim(claims["scope"])...)
+	for _, required := range o.cfg.RequiredScopes {
+		if !slices.Contains(scopes, required) {
+			return nil, fmt.Errorf("%w: the token lacks the scope %s", ErrInsufficientScope, required)
+		}
+	}
 	id := &Identity{
 		Provider: o.name,
 		Subject:  t.Subject,
 		Expires:  t.Expiry,
 		Groups:   stringsClaim(claims[o.cfg.GroupsClaim]),
+		Scopes:   scopes,
 	}
 	id.Email, _ = claims["email"].(string)
 	id.User, _ = claims[o.cfg.UserClaim].(string)

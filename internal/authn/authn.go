@@ -27,6 +27,8 @@ type Identity struct {
 	Email string
 	// Groups are the groups or roles the provider says the user has.
 	Groups []string
+	// Scopes are those the token was issued with.
+	Scopes []string
 	// Expires is when the token stops being valid; zero for never.
 	Expires time.Time
 }
@@ -38,6 +40,9 @@ var (
 	// ErrInvalid is a token that is recognised but not valid: expired,
 	// badly signed, or nobody's.
 	ErrInvalid = errors.New("invalid token")
+	// ErrInsufficientScope is a valid token without a scope this server
+	// requires: an ID token, or an access token got for something else.
+	ErrInsufficientScope = errors.New("insufficient scope")
 )
 
 // Authenticator knows tokens of one kind.

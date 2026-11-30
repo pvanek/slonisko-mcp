@@ -22,6 +22,7 @@ var corp = []string{
 	"SLONISKO_MCP_AUTH_CORP_GROUPS_CLAIM=roles",
 	"SLONISKO_MCP_AUTH_CORP_ALLOW_GROUPS=mcp.user",
 	"SLONISKO_MCP_AUTH_CORP_SCOPES=api://slonisko-mcp/mcp.access",
+	"SLONISKO_MCP_AUTH_CORP_REQUIRE_SCOPE=mcp.access",
 }
 
 func with(base []string, changes ...string) []string {
@@ -55,6 +56,9 @@ func TestOIDCAuthenticator(t *testing.T) {
 		a.OIDC.UserClaim != want.UserClaim || a.OIDC.GroupsClaim != want.GroupsClaim ||
 		!slices.Equal(a.OIDC.Algorithms, want.Algorithms) || !slices.Equal(a.OIDC.Scopes, want.Scopes) {
 		t.Errorf("OIDC = %+v, want %+v", a.OIDC, want)
+	}
+	if !slices.Equal(a.OIDC.RequiredScopes, []string{"mcp.access"}) {
+		t.Errorf("RequiredScopes = %v", a.OIDC.RequiredScopes)
 	}
 	if !slices.Equal(a.Allow.Groups, []string{"mcp.user"}) || a.Allow.Everyone {
 		t.Errorf("Allow = %+v", a.Allow)

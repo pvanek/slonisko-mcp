@@ -117,11 +117,16 @@ SLONISKO_MCP_AUTH=token,corp
 SLONISKO_MCP_AUTH_CORP_TYPE=oidc
 SLONISKO_MCP_AUTH_CORP_ISSUER=https://idp.example.com/realms/corp
 SLONISKO_MCP_AUTH_CORP_AUDIENCE=slonisko-mcp
+SLONISKO_MCP_AUTH_CORP_REQUIRE_SCOPE=mcp.access
 SLONISKO_MCP_AUTH_CORP_ALLOW_GROUPS=mcp-users
 ```
 
-A token is accepted when the provider signed it, it has not expired, and
-its `aud` names this server; its user then has to be allowed. A provider
+A token is accepted when the provider signed it, it has not expired, its
+`aud` names this server and it carries the required scopes; its user then
+has to be allowed. Set `REQUIRE_SCOPE`: an ID token can have the same
+issuer and audience as an access token, and only the scope, which ID
+tokens lack, tells them apart. A token without it is answered 403
+`insufficient_scope`, which tells the client to sign in for it. A provider
 vouches for a whole organisation, so who may use the server must be said:
 by `ALLOW_USERS`, `ALLOW_GROUPS`, or `ALLOW_ALL=true`. Users appear as
 `corp:alice@example.com`.
@@ -209,6 +214,7 @@ An OIDC authenticator named `corp` is configured by
 | `GROUPS_CLAIM` | `groups` | the claim with groups or roles, e.g. `roles` |
 | `ALGORITHMS` | `RS256` | accepted signature algorithms; asymmetric only |
 | `SCOPES` | | scopes clients should ask for |
+| `REQUIRE_SCOPE` | | scopes a token must carry in `scp` or `scope`, as tokens have them |
 | `ALLOW_USERS`, `ALLOW_GROUPS` | | who may use the server |
 | `ALLOW_ALL` | `false` | `true` lets everyone the provider vouches for in |
 

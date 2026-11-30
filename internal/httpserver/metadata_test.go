@@ -6,6 +6,7 @@ package httpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -161,3 +162,28 @@ type otherAS struct{ fixedAuth }
 
 func (otherAS) Issuer() string   { return "https://other.example.com" }
 func (otherAS) Scopes() []string { return nil }
+
+func TestInsufficientScopeIs403(t *testing.T) {
+	ts := httptest.NewServer(mustHandler(Options{
+		Authenticator: authn.Chain{scopeless{}}, PublicURL: "https://mcp.example.com", Log: discard(), SDKLog: discard(),
+	}))
+	defer ts.Close()
+	req, _ := http.NewRequest("POST", ts.URL+MCPPath, nil)
+	req.Header.Set("Authorization", "Bearer id-token")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	want := `Bearer error="insufficient_scope", resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp", scope="api://slonisko-mcp/mcp.access"`
+	if resp.StatusCode != http.StatusForbidden || resp.Header.Get("WWW-Authenticate") != want {
+		t.Errorf("%d %q", resp.StatusCode, resp.Header.Get("WWW-Authenticate"))
+	}
+}
+
+// scopeless is an authorization server whose token lacks the scope.
+type scopeless struct{ fakeAS }
+
+func (scopeless) Authenticate(context.Context, string) (*authn.Identity, error) {
+	return nil, fmt.Errorf("%w: the token lacks the scope mcp.access", authn.ErrInsufficientScope)
+}

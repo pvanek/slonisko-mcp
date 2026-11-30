@@ -329,3 +329,42 @@ func TestChainWithOIDCAndPolicy(t *testing.T) {
 		t.Errorf("unknown token: %v", err)
 	}
 }
+
+func TestOIDCRequiredScope(t *testing.T) {
+	idp := newFakeIdP(t)
+	o := newTestOIDC(idp)
+	o.cfg.RequiredScopes = []string{"mcp.access"}
+	ctx := context.Background()
+
+	for name, changes := range map[string]map[string]any{
+		"scp as a string (Entra)":      {"scp": "User.Read mcp.access"},
+		"scp as a list (Okta)":         {"scp": []string{"openid", "mcp.access"}},
+		"scope as a string (RFC 9068)": {"scope": "openid profile mcp.access"},
+	} {
+		id, err := o.Authenticate(ctx, idp.sign(t, idp.claims(changes)))
+		if err != nil || !slices.Contains(id.Scopes, "mcp.access") {
+			t.Errorf("%s: %+v, %v", name, id, err)
+		}
+	}
+
+	for name, changes := range map[string]map[string]any{
+		// Same issuer, same audience, signed by the same key: only the
+		// missing scope gives an ID token away.
+		"an ID token":          {"nonce": "n-0S6_WzA2Mj", "auth_time": time.Now().Unix()},
+		"another scope":        {"scp": "User.Read"},
+		"a scope that is near": {"scp": "mcp.accessible"},
+	} {
+		_, err := o.Authenticate(ctx, idp.sign(t, idp.claims(changes)))
+		if !errors.Is(err, ErrInsufficientScope) || errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v, want ErrInsufficientScope", name, err)
+		}
+	}
+
+	o.cfg.RequiredScopes = []string{"mcp.access", "mcp.query"}
+	if _, err := o.Authenticate(ctx, idp.sign(t, idp.claims(map[string]any{"scp": "mcp.access"}))); !errors.Is(err, ErrInsufficientScope) {
+		t.Errorf("one of two required scopes: %v", err)
+	}
+	if _, err := o.Authenticate(ctx, idp.sign(t, idp.claims(map[string]any{"scp": "mcp.query mcp.access"}))); err != nil {
+		t.Errorf("both required scopes: %v", err)
+	}
+}
