@@ -98,11 +98,11 @@ func (o *OIDC) Authenticate(ctx context.Context, token string) (*Identity, error
 		Provider: o.name,
 		Subject:  t.Subject,
 		Expires:  t.Expiry,
-		Groups:   stringsClaim(claims[o.cfg.GroupsClaim]),
+		Groups:   stringsClaim(claimAt(claims, o.cfg.GroupsClaim)),
 		Scopes:   scopes,
 	}
 	id.Email, _ = claims["email"].(string)
-	id.User, _ = claims[o.cfg.UserClaim].(string)
+	id.User, _ = claimAt(claims, o.cfg.UserClaim).(string)
 	if id.User == "" {
 		// The subject is stable but says little to a person; a rule naming
 		// users will not match it, which fails closed.
@@ -161,6 +161,25 @@ func unverifiedIssuer(token string) (string, bool) {
 		return "", false
 	}
 	return claims.Iss, true
+}
+
+// claimAt finds a claim by its name, or else by a path of names separated by
+// dots, into nested objects: Keycloak's realm roles are realm_access.roles.
+// The name comes first, as some claims have dots in theirs: Auth0's custom
+// claims are named by URLs.
+func claimAt(claims map[string]any, name string) any {
+	if v, ok := claims[name]; ok {
+		return v
+	}
+	var v any = claims
+	for _, part := range strings.Split(name, ".") {
+		obj, ok := v.(map[string]any)
+		if !ok {
+			return nil
+		}
+		v = obj[part]
+	}
+	return v
 }
 
 // stringsClaim reads a claim that lists names: a JSON array of strings, or

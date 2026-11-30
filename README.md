@@ -211,7 +211,7 @@ An OIDC authenticator named `corp` is configured by
 | `ISSUER` | required | the provider's issuer URL, exactly as its tokens have it |
 | `AUDIENCE` | required | this server's identifiers at the provider, comma-separated |
 | `USER_CLAIM` | `preferred_username` | the claim naming the user |
-| `GROUPS_CLAIM` | `groups` | the claim with groups or roles, e.g. `roles` |
+| `GROUPS_CLAIM` | `groups` | the claim with groups or roles, e.g. `roles`, or a path into nested ones, `realm_access.roles` |
 | `ALGORITHMS` | `RS256` | accepted signature algorithms; asymmetric only |
 | `SCOPES` | | scopes clients should ask for |
 | `REQUIRE_SCOPE` | | scopes a token must carry in `scp` or `scope`, as tokens have them |

@@ -368,3 +368,48 @@ func TestOIDCRequiredScope(t *testing.T) {
 		t.Errorf("both required scopes: %v", err)
 	}
 }
+
+func TestOIDCClaimPaths(t *testing.T) {
+	idp := newFakeIdP(t)
+	o := newTestOIDC(idp)
+	ctx := context.Background()
+	token := func(changes map[string]any) string { return idp.sign(t, idp.claims(changes)) }
+
+	// Keycloak's realm and client roles, nested.
+	o.cfg.GroupsClaim = "realm_access.roles"
+	id, err := o.Authenticate(ctx, token(map[string]any{
+		"realm_access": map[string]any{"roles": []string{"mcp.user", "offline_access"}},
+	}))
+	if err != nil || !slices.Equal(id.Groups, []string{"mcp.user", "offline_access"}) {
+		t.Errorf("realm_access.roles: %+v, %v", id, err)
+	}
+	o.cfg.GroupsClaim = "resource_access.slonisko-mcp.roles"
+	id, err = o.Authenticate(ctx, token(map[string]any{
+		"resource_access": map[string]any{"slonisko-mcp": map[string]any{"roles": []string{"reader"}}},
+	}))
+	if err != nil || !slices.Equal(id.Groups, []string{"reader"}) {
+		t.Errorf("resource_access: %+v, %v", id, err)
+	}
+
+	// A claim named by a URL, dots and all, is found by its name.
+	o.cfg.GroupsClaim = "https://corp.example/roles"
+	o.cfg.UserClaim = "https://corp.example/email"
+	id, err = o.Authenticate(ctx, token(map[string]any{
+		"https://corp.example/roles": []string{"mcp.user"},
+		"https://corp.example/email": "alice@corp.example",
+	}))
+	if err != nil || !slices.Equal(id.Groups, []string{"mcp.user"}) || id.User != "alice@corp.example" {
+		t.Errorf("URL-named claims: %+v, %v", id, err)
+	}
+
+	// A path that leads nowhere, or through something that is not an
+	// object, gives nothing, and the user falls back to the subject.
+	o.cfg.GroupsClaim = "realm_access.roles.extra"
+	o.cfg.UserClaim = "profile.name"
+	id, err = o.Authenticate(ctx, token(map[string]any{
+		"realm_access": map[string]any{"roles": []string{"x"}}, "profile": "not an object",
+	}))
+	if err != nil || len(id.Groups) != 0 || id.User != "alice-subject" {
+		t.Errorf("dead ends: %+v, %v", id, err)
+	}
+}

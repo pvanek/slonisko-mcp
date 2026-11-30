@@ -43,9 +43,10 @@ type OIDC struct {
 	// Audiences are the values a token's aud claim may have: this server's
 	// identifiers at the provider. One must match.
 	Audiences []string
-	// UserClaim names the claim with the user's name for logs and rules.
-	UserClaim string
-	// GroupsClaim names the claim with the user's groups or roles.
+	// UserClaim names the claim with the user's name for logs and rules,
+	// GroupsClaim the one with the user's groups or roles. Either may be a
+	// path into nested claims, as realm_access.roles.
+	UserClaim   string
 	GroupsClaim string
 	// Algorithms are the signature algorithms accepted.
 	Algorithms []string
