@@ -45,14 +45,16 @@ func TestOIDCAuthenticator(t *testing.T) {
 	}
 	a := cfg.Authenticators[1]
 	want := OIDC{
-		Issuer:      "https://login.microsoftonline.com/tenant-id/v2.0",
-		Audiences:   []string{"api://slonisko-mcp", "1f0e7e3a-app-id"},
-		UserClaim:   "preferred_username",
-		GroupsClaim: "roles",
-		Algorithms:  []string{"RS256"},
-		Scopes:      []string{"api://slonisko-mcp/mcp.access"},
+		Issuer:        "https://login.microsoftonline.com/tenant-id/v2.0",
+		Audiences:     []string{"api://slonisko-mcp", "1f0e7e3a-app-id"},
+		AudienceClaim: "aud",
+		UserClaim:     "preferred_username",
+		GroupsClaim:   "roles",
+		Algorithms:    []string{"RS256"},
+		Scopes:        []string{"api://slonisko-mcp/mcp.access"},
 	}
 	if a.Type != AuthTypeOIDC || a.OIDC.Issuer != want.Issuer || !slices.Equal(a.OIDC.Audiences, want.Audiences) ||
+		a.OIDC.AudienceClaim != want.AudienceClaim ||
 		a.OIDC.UserClaim != want.UserClaim || a.OIDC.GroupsClaim != want.GroupsClaim ||
 		!slices.Equal(a.OIDC.Algorithms, want.Algorithms) || !slices.Equal(a.OIDC.Scopes, want.Scopes) {
 		t.Errorf("OIDC = %+v, want %+v", a.OIDC, want)

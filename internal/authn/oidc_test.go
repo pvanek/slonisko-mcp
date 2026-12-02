@@ -148,11 +148,12 @@ func unsigned(header, claims map[string]any, signature string) string {
 
 func newTestOIDC(idp *fakeIdP) *OIDC {
 	return NewOIDC("corp", config.OIDC{
-		Issuer:      idp.URL,
-		Audiences:   []string{"api://slonisko-mcp", "1f0e7e3a-app-id"},
-		UserClaim:   "preferred_username",
-		GroupsClaim: "roles",
-		Algorithms:  []string{"RS256"},
+		Issuer:        idp.URL,
+		Audiences:     []string{"api://slonisko-mcp", "1f0e7e3a-app-id"},
+		AudienceClaim: "aud",
+		UserClaim:     "preferred_username",
+		GroupsClaim:   "roles",
+		Algorithms:    []string{"RS256"},
 	})
 }
 
@@ -426,5 +427,31 @@ func TestOIDCRolesAsAnObject(t *testing.T) {
 	})))
 	if err != nil || !slices.Equal(id.Groups, []string{"admin", "mcp.user"}) {
 		t.Errorf("%+v, %v", id, err)
+	}
+}
+
+func TestOIDCAudienceClaim(t *testing.T) {
+	idp := newFakeIdP(t)
+	o := newTestOIDC(idp)
+	o.cfg.AudienceClaim = "client_id"
+	o.cfg.Audiences = []string{"5gq9cognitoclientid"}
+	ctx := context.Background()
+
+	// Cognito: no aud, the client in client_id, groups in cognito:groups.
+	o.cfg.GroupsClaim = "cognito:groups"
+	id, err := o.Authenticate(ctx, idp.sign(t, idp.claims(map[string]any{
+		"aud": nil, "client_id": "5gq9cognitoclientid", "cognito:groups": []string{"mcp-users"},
+	})))
+	if err != nil || !slices.Equal(id.Groups, []string{"mcp-users"}) {
+		t.Errorf("%+v, %v", id, err)
+	}
+
+	for name, changes := range map[string]map[string]any{
+		"another client": {"aud": nil, "client_id": "someone-else"},
+		"no client_id":   {"aud": "5gq9cognitoclientid"},
+	} {
+		if _, err := o.Authenticate(ctx, idp.sign(t, idp.claims(changes))); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v, want ErrInvalid", name, err)
+		}
 	}
 }

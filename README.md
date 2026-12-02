@@ -210,6 +210,7 @@ An OIDC authenticator named `corp` is configured by
 | `TYPE` | required | `oidc` |
 | `ISSUER` | required | the provider's issuer URL, exactly as its tokens have it |
 | `AUDIENCE` | required | this server's identifiers at the provider, comma-separated |
+| `AUDIENCE_CLAIM` | `aud` | the claim `AUDIENCE` is checked against; `client_id` for Cognito |
 | `USER_CLAIM` | `preferred_username` | the claim naming the user |
 | `GROUPS_CLAIM` | `groups` | the claim with groups or roles, e.g. `roles`, or a path into nested ones, `realm_access.roles` |
 | `ALGORITHMS` | `RS256` | accepted signature algorithms; asymmetric only |

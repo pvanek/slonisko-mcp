@@ -40,9 +40,12 @@ type OIDC struct {
 	// Issuer is the provider's issuer URL; its discovery document is at
 	// Issuer/.well-known/openid-configuration.
 	Issuer string
-	// Audiences are the values a token's aud claim may have: this server's
-	// identifiers at the provider. One must match.
+	// Audiences are the values a token's audience claim may have: this
+	// server's identifiers at the provider. One must match.
 	Audiences []string
+	// AudienceClaim names the audience claim: aud, but client_id for
+	// providers whose access tokens have none, as Cognito's.
+	AudienceClaim string
 	// UserClaim names the claim with the user's name for logs and rules,
 	// GroupsClaim the one with the user's groups or roles. Either may be a
 	// path into nested claims, as realm_access.roles.
@@ -83,7 +86,8 @@ var (
 // oidcSettings are the SLONISKO_MCP_AUTH_<NAME>_ settings an OIDC
 // authenticator takes.
 var oidcSettings = map[string]bool{
-	"TYPE": true, "ISSUER": true, "AUDIENCE": true, "USER_CLAIM": true, "GROUPS_CLAIM": true,
+	"TYPE": true, "ISSUER": true, "AUDIENCE": true, "AUDIENCE_CLAIM": true,
+	"USER_CLAIM": true, "GROUPS_CLAIM": true,
 	"ALGORITHMS": true, "SCOPES": true, "REQUIRE_SCOPE": true,
 	"ALLOW_USERS": true, "ALLOW_GROUPS": true, "ALLOW_ALL": true,
 }
@@ -231,6 +235,7 @@ func loadAuthenticator(name string, settings map[string]string) (Authenticator, 
 		errs = append(errs, fmt.Errorf("%s: required: the token's aud must name this server, "+
 			"or a token issued for any other application would do", v("AUDIENCE")))
 	}
+	o.AudienceClaim = orDefault(settings["AUDIENCE_CLAIM"], "aud")
 	o.UserClaim = orDefault(settings["USER_CLAIM"], "preferred_username")
 	o.GroupsClaim = orDefault(settings["GROUPS_CLAIM"], "groups")
 	o.Algorithms = list(orDefault(settings["ALGORITHMS"], "RS256"))

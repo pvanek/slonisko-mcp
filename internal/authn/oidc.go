@@ -75,15 +75,20 @@ func (o *OIDC) Authenticate(ctx context.Context, token string) (*Identity, error
 		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 
-	// go-oidc takes one client ID; a server may be known by several
-	// identifiers, its application ID and its URI.
-	if !slices.ContainsFunc(t.Audience, func(aud string) bool { return slices.Contains(o.cfg.Audiences, aud) }) {
-		return nil, fmt.Errorf("%w: issued for %v, not for this server", ErrInvalid, t.Audience)
-	}
-
 	var claims map[string]any
 	if err := t.Claims(&claims); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+
+	// go-oidc takes one client ID; a server may be known by several
+	// identifiers, its application ID and its URI. Some providers name
+	// the audience elsewhere: Cognito's access tokens have client_id.
+	audiences := t.Audience
+	if o.cfg.AudienceClaim != "aud" {
+		audiences = stringsClaim(claimAt(claims, o.cfg.AudienceClaim))
+	}
+	if !slices.ContainsFunc(audiences, func(aud string) bool { return slices.Contains(o.cfg.Audiences, aud) }) {
+		return nil, fmt.Errorf("%w: issued for %v, not for this server", ErrInvalid, audiences)
 	}
 
 	// Providers name the claim scp (Entra, Okta) or scope (RFC 9068,
