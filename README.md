@@ -144,6 +144,31 @@ claude mcp add --transport http --client-id <client-id> --callback-port 8765 \
 If the provider is unreachable, requests with its tokens get 503 and the
 server keeps running; static tokens go on working.
 
+#### Keycloak
+
+Tested against Keycloak 26.8 (`make test-keycloak`). In the realm:
+
+- a client scope `mcp.access`, included in the token scope, with an
+  *Audience* mapper adding `slonisko-mcp` to access tokens;
+- a public client for Claude Code, e.g. `claude-code`, with PKCE (S256),
+  the redirect URI `http://localhost:8765/callback`, and `mcp.access` as an
+  optional client scope;
+- a realm role, e.g. `mcp.user`, for those who may use the server.
+
+```sh
+SLONISKO_MCP_AUTH_CORP_TYPE=oidc
+SLONISKO_MCP_AUTH_CORP_ISSUER=https://keycloak.example.com/realms/corp
+SLONISKO_MCP_AUTH_CORP_AUDIENCE=slonisko-mcp
+SLONISKO_MCP_AUTH_CORP_SCOPES=mcp.access
+SLONISKO_MCP_AUTH_CORP_REQUIRE_SCOPE=mcp.access
+SLONISKO_MCP_AUTH_CORP_GROUPS_CLAIM=realm_access.roles
+SLONISKO_MCP_AUTH_CORP_ALLOW_GROUPS=mcp.user
+```
+
+Keycloak publishes the OAuth metadata Claude Code looks for, so
+`claude mcp add --transport http --client-id claude-code --callback-port 8765 …`
+is all a colleague needs.
+
 ## The container image
 
 ```sh

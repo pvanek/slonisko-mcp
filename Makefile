@@ -10,7 +10,7 @@ VERSION ?=
 LDFLAGS := $(if $(VERSION),-X $(PACKAGE)/internal/version.Version=$(VERSION))
 IMAGE   ?= slonisko-mcp:$(or $(VERSION),dev)
 
-.PHONY: all build image test test-short vet fmt fmt-check check clean
+.PHONY: all build image test test-short test-keycloak vet fmt fmt-check check clean
 
 all: check build
 
@@ -28,8 +28,15 @@ test:
 test-short:
 	go test -race -short ./...
 
+# The OIDC authenticator against a real Keycloak in a container: a minute,
+# and a large image, so not part of test.
+test-keycloak:
+	go test -race -tags keycloak -run Keycloak ./internal/authn/
+
+# With the keycloak tag too, so that test is checked even when not run.
 vet:
 	go vet ./...
+	go vet -tags keycloak ./internal/authn/
 
 fmt:
 	gofmt -w .

@@ -27,3 +27,12 @@ jobs:
       - uses: actions/checkout@v4
       - run: make image VERSION=ci
       - run: docker run --rm slonisko-mcp:ci -version
+
+  keycloak:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make test-keycloak
