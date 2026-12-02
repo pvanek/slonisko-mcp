@@ -413,3 +413,18 @@ func TestOIDCClaimPaths(t *testing.T) {
 		t.Errorf("dead ends: %+v, %v", id, err)
 	}
 }
+
+func TestOIDCRolesAsAnObject(t *testing.T) {
+	idp := newFakeIdP(t)
+	o := newTestOIDC(idp)
+	o.cfg.GroupsClaim = "urn:zitadel:iam:org:project:roles"
+	id, err := o.Authenticate(context.Background(), idp.sign(t, idp.claims(map[string]any{
+		"urn:zitadel:iam:org:project:roles": map[string]any{
+			"mcp.user": map[string]any{"2591224": "corp.zitadel.cloud"},
+			"admin":    map[string]any{"2591224": "corp.zitadel.cloud"},
+		},
+	})))
+	if err != nil || !slices.Equal(id.Groups, []string{"admin", "mcp.user"}) {
+		t.Errorf("%+v, %v", id, err)
+	}
+}

@@ -182,12 +182,20 @@ func claimAt(claims map[string]any, name string) any {
 	return v
 }
 
-// stringsClaim reads a claim that lists names: a JSON array of strings, or
-// one string of names separated by spaces, as scp is.
+// stringsClaim reads a claim that lists names: a JSON array of strings, one
+// string of names separated by spaces, as scp is, or an object whose keys are
+// the names, as Zitadel gives roles, each mapped to where it was granted.
 func stringsClaim(v any) []string {
 	switch v := v.(type) {
 	case string:
 		return strings.Fields(v)
+	case map[string]any:
+		names := make([]string, 0, len(v))
+		for name := range v {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		return names
 	case []any:
 		var out []string
 		for _, item := range v {
