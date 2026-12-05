@@ -216,7 +216,7 @@ limit can be switched off.
 |---|---|---|
 | `SLONISKO_MCP_DB_URL` | required | libpq URL or connection string; its database is the default one |
 | `SLONISKO_MCP_MAX_CONNECTIONS` | `5` | connections to all databases together |
-| `SLONISKO_MCP_QUERY_COMMENT` | the application name | goes as `/* … */` before every statement, to tell them apart in `pg_stat_activity` and the server's log |
+| `SLONISKO_MCP_QUERY_COMMENT` | the application name | goes as `/* … user=… */` before every statement, with the user it runs for, to tell them apart in `pg_stat_activity` and the server's log |
 | `SLONISKO_MCP_STATEMENT_TIMEOUT` | `30s` | per statement |
 | `SLONISKO_MCP_MAX_ROWS` | `1000` | rows per result |
 | `SLONISKO_MCP_MAX_BYTES` | `1MiB` | bytes per result; `KB`, `MB`, `KiB`, `MiB`, … |

@@ -114,7 +114,7 @@ func (d *DB) fetch(ctx context.Context, conn *pgx.Conn, res *Result) error {
 	defer stop()
 
 	rr := conn.PgConn().ExecParams(fetchCtx,
-		d.sql(fmt.Sprintf("FETCH FORWARD %d FROM %s", d.limits.MaxRows+1, cursorName)),
+		d.sql(ctx, fmt.Sprintf("FETCH FORWARD %d FROM %s", d.limits.MaxRows+1, cursorName)),
 		nil, nil, nil, nil)
 
 	for _, f := range rr.FieldDescriptions() {
@@ -223,7 +223,7 @@ func (d *DB) readOnly(ctx context.Context, pc *pgconn.PgConn, fn func(*pgconn.Pg
 	lockWait := min(maxLockWait, d.limits.StatementTimeout).Milliseconds()
 	// Our own statements, with nothing from outside in them: the simple
 	// protocol is fine here, and saves round trips.
-	setup := d.sql("BEGIN READ ONLY;") + fmt.Sprintf(
+	setup := d.sql(ctx, "BEGIN READ ONLY;") + fmt.Sprintf(
 		" SET LOCAL statement_timeout = %d;"+
 			" SET LOCAL lock_timeout = %d;"+
 			" SET LOCAL idle_in_transaction_session_timeout = %d",
@@ -235,7 +235,7 @@ func (d *DB) readOnly(ctx context.Context, pc *pgconn.PgConn, fn func(*pgconn.Pg
 	err := fn(pc)
 
 	if !pc.IsClosed() {
-		if rbErr := pc.Exec(ctx, d.sql("ROLLBACK")).Close(); err == nil {
+		if rbErr := pc.Exec(ctx, d.sql(ctx, "ROLLBACK")).Close(); err == nil {
 			err = rbErr
 		}
 	}
@@ -246,14 +246,14 @@ func (d *DB) readOnly(ctx context.Context, pc *pgconn.PgConn, fn func(*pgconn.Pg
 // the simple one, refuses more than one statement: a second line of defence
 // behind the parser.
 func (d *DB) execParams(ctx context.Context, pc *pgconn.PgConn, prefix, text string) error {
-	prefix = d.sql(prefix)
+	prefix = d.sql(ctx, prefix)
 	_, err := pc.ExecParams(ctx, prefix+text, nil, nil, nil, nil).Close()
 	return withPosition(err, prefix)
 }
 
 // readAll runs prefix+text and returns the first column of every row.
 func (d *DB) readAll(ctx context.Context, pc *pgconn.PgConn, prefix, text string) ([]string, error) {
-	prefix = d.sql(prefix)
+	prefix = d.sql(ctx, prefix)
 	rr := pc.ExecParams(ctx, prefix+text, nil, nil, nil, nil)
 	var out []string
 	for rr.NextRow() {

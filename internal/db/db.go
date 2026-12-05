@@ -7,8 +7,10 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 
@@ -28,7 +30,8 @@ const (
 
 // DB serves every database on one server that its role may connect to.
 type DB struct {
-	// comment goes before every statement sent: "/* … */ ".
+	// comment says, before every statement sent, where it comes from; the
+	// user it is run for, if known, follows it.
 	comment   string
 	base      *pgx.ConnConfig
 	defaultDB string
@@ -66,7 +69,7 @@ func Open(cfg config.Config) (*DB, error) {
 		}
 	}
 
-	d := &DB{comment: "/* " + comment + " */ ", base: base, defaultDB: base.Database, limits: cfg.Limits}
+	d := &DB{comment: comment, base: base, defaultDB: base.Database, limits: cfg.Limits}
 	d.pool = newPool(cfg.MaxConnections, idleTimeout, d.connect)
 
 	ctx, stop := context.WithCancel(context.Background())
@@ -103,7 +106,7 @@ func (d *DB) Databases(ctx context.Context) ([]string, error) {
 
 	var names []string
 	err := d.withConn(ctx, d.defaultDB, func(conn *pgx.Conn) error {
-		rows, err := conn.Query(ctx, d.sql(`
+		rows, err := conn.Query(ctx, d.sql(ctx, `
 			SELECT datname
 			FROM pg_database
 			WHERE datallowconn
@@ -123,9 +126,51 @@ func (d *DB) Databases(ctx context.Context) ([]string, error) {
 	return slices.Clone(names), nil
 }
 
-// sql puts the comment that says where a statement comes from before it.
-func (d *DB) sql(statement string) string {
-	return d.comment + statement
+// sql puts the comment that says where a statement comes from, and for whom,
+// before it: /* slonisko-mcp user=corp:alice */.
+func (d *DB) sql(ctx context.Context, statement string) string {
+	comment := d.comment
+	if user := UserFrom(ctx); user != "" {
+		comment += " user=" + commentSafe(user)
+	}
+	return "/* " + comment + " */ " + statement
+}
+
+type userKey struct{}
+
+// WithUser says who the statements run with ctx are for, so the comment
+// before each can name them.
+func WithUser(ctx context.Context, user string) context.Context {
+	return context.WithValue(ctx, userKey{}, user)
+}
+
+// UserFrom is the user WithUser put into ctx, or "".
+func UserFrom(ctx context.Context) string {
+	user, _ := ctx.Value(userKey{}).(string)
+	return user
+}
+
+// maxCommentUser bounds a user's name in a comment.
+const maxCommentUser = 100
+
+// commentSafe makes a user's name, which comes from a token or an identity
+// provider and was checked by nobody, safe inside a comment: without * there
+// is no */ to end it and no /* to nest another, and without control
+// characters the statement stays one line in a log.
+func commentSafe(s string) string {
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case r == '*':
+			return '_'
+		case unicode.IsControl(r):
+			return -1
+		}
+		return r
+	}, s)
+	if r := []rune(s); len(r) > maxCommentUser {
+		s = string(r[:maxCommentUser])
+	}
+	return s
 }
 
 // resolve turns a database a tool was given into one to connect to: the

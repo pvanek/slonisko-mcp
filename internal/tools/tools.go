@@ -102,6 +102,7 @@ type listDatabasesOut struct {
 
 func (t *tools) listDatabases(ctx context.Context, req *mcp.CallToolRequest, _ listDatabasesIn) (*mcp.CallToolResult, listDatabasesOut, error) {
 	start := time.Now()
+	ctx = db.WithUser(ctx, userOf(req))
 	names, err := t.backend.Databases(ctx)
 	t.audit(ctx, req, "list_databases", "", "", start, -1, err)
 	if err != nil {
@@ -119,6 +120,7 @@ type listTablesIn struct {
 
 func (t *tools) listTables(ctx context.Context, req *mcp.CallToolRequest, in listTablesIn) (*mcp.CallToolResult, *db.TableList, error) {
 	start := time.Now()
+	ctx = db.WithUser(ctx, userOf(req))
 	list, err := t.backend.ListTables(ctx, in.Database, in.Schema)
 	t.audit(ctx, req, "list_tables", in.Database, "", start, -1, err)
 	if err != nil {
@@ -136,6 +138,7 @@ type describeTableIn struct {
 
 func (t *tools) describeTable(ctx context.Context, req *mcp.CallToolRequest, in describeTableIn) (*mcp.CallToolResult, *db.TableDescription, error) {
 	start := time.Now()
+	ctx = db.WithUser(ctx, userOf(req))
 	desc, err := t.backend.DescribeTable(ctx, in.Database, in.Table)
 	t.audit(ctx, req, "describe_table", in.Database, in.Table, start, -1, err)
 	if err != nil {
@@ -164,6 +167,7 @@ type queryOut struct {
 
 func (t *tools) query(ctx context.Context, req *mcp.CallToolRequest, in queryIn) (*mcp.CallToolResult, *queryOut, error) {
 	start := time.Now()
+	ctx = db.WithUser(ctx, userOf(req))
 	res, err := t.backend.Query(ctx, in.Database, in.SQL)
 	rows := -1
 	if res != nil {
@@ -214,6 +218,7 @@ type explainOut struct {
 
 func (t *tools) explain(ctx context.Context, req *mcp.CallToolRequest, in explainIn) (*mcp.CallToolResult, *explainOut, error) {
 	start := time.Now()
+	ctx = db.WithUser(ctx, userOf(req))
 	ex, err := t.backend.Explain(ctx, in.Database, in.SQL)
 	t.audit(ctx, req, "explain", in.Database, in.SQL, start, -1, err)
 	if err != nil {

@@ -31,7 +31,7 @@ func (d *DB) readColumns(ctx context.Context, conn *pgx.Conn, tables []policy.Ta
 	for i, t := range tables {
 		schemas[i], names[i] = t.Schema, t.Name
 	}
-	rows, err := conn.Query(ctx, d.sql(columnsQuery), schemas, names)
+	rows, err := conn.Query(ctx, d.sql(ctx, columnsQuery), schemas, names)
 	if err != nil {
 		return nil, err
 	}

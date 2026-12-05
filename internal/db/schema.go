@@ -77,7 +77,7 @@ func (d *DB) ListTables(ctx context.Context, database, schema string) (*TableLis
 	}
 	list := &TableList{Database: database, Tables: []Table{}}
 	err = d.catalogQuery(ctx, database, func(conn *pgx.Conn) error {
-		rows, err := conn.Query(ctx, d.sql(listTablesQuery), schema, maxTables+1)
+		rows, err := conn.Query(ctx, d.sql(ctx, listTablesQuery), schema, maxTables+1)
 		if err != nil {
 			return err
 		}
@@ -185,7 +185,7 @@ func (d *DB) DescribeTable(ctx context.Context, database, table string) (*TableD
 	desc := &TableDescription{Database: database}
 	err = d.catalogQuery(ctx, database, func(conn *pgx.Conn) error {
 		var oid uint32
-		err := conn.QueryRow(ctx, d.sql(describeRelationQuery), table).Scan(&oid,
+		err := conn.QueryRow(ctx, d.sql(ctx, describeRelationQuery), table).Scan(&oid,
 			&desc.Schema, &desc.Name, &desc.Kind, &desc.Rows, &desc.Comment, &desc.ViewDefinition)
 		if err == pgx.ErrNoRows {
 			return &policy.Rejection{
@@ -197,7 +197,7 @@ func (d *DB) DescribeTable(ctx context.Context, database, table string) (*TableD
 			return err
 		}
 
-		rows, _ := conn.Query(ctx, d.sql(describeColumnsQuery), oid)
+		rows, _ := conn.Query(ctx, d.sql(ctx, describeColumnsQuery), oid)
 		if desc.Columns, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (TableColumn, error) {
 			var c TableColumn
 			err := r.Scan(&c.Name, &c.Type, &c.Nullable, &c.Default, &c.Generated, &c.Comment, &c.Readable)
@@ -206,7 +206,7 @@ func (d *DB) DescribeTable(ctx context.Context, database, table string) (*TableD
 			return err
 		}
 
-		rows, _ = conn.Query(ctx, d.sql(describeConstraintsQuery), oid)
+		rows, _ = conn.Query(ctx, d.sql(ctx, describeConstraintsQuery), oid)
 		if desc.Constraints, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Constraint, error) {
 			var c Constraint
 			err := r.Scan(&c.Name, &c.Definition)
@@ -215,7 +215,7 @@ func (d *DB) DescribeTable(ctx context.Context, database, table string) (*TableD
 			return err
 		}
 
-		rows, _ = conn.Query(ctx, d.sql(describeReferencesQuery), oid)
+		rows, _ = conn.Query(ctx, d.sql(ctx, describeReferencesQuery), oid)
 		if desc.ReferencedBy, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Reference, error) {
 			var ref Reference
 			err := r.Scan(&ref.Table, &ref.Name, &ref.Definition)
@@ -224,7 +224,7 @@ func (d *DB) DescribeTable(ctx context.Context, database, table string) (*TableD
 			return err
 		}
 
-		rows, _ = conn.Query(ctx, d.sql(describeIndexesQuery), oid)
+		rows, _ = conn.Query(ctx, d.sql(ctx, describeIndexesQuery), oid)
 		desc.Indexes, err = pgx.CollectRows(rows, pgx.RowTo[string])
 		return err
 	})

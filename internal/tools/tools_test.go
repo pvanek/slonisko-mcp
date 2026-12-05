@@ -29,6 +29,7 @@ type fakeBackend struct {
 	queryErr    error
 	lastDB      string
 	lastSQL     string
+	lastUser    string
 }
 
 func (f *fakeBackend) DefaultDatabase() string { return "app" }
@@ -51,8 +52,8 @@ func (f *fakeBackend) DescribeTable(_ context.Context, database, table string) (
 		Constraints: []db.Constraint{}, ReferencedBy: []db.Reference{}, Indexes: []string{}}, nil
 }
 
-func (f *fakeBackend) Query(_ context.Context, database, sql string) (*db.Result, error) {
-	f.lastDB, f.lastSQL = database, sql
+func (f *fakeBackend) Query(ctx context.Context, database, sql string) (*db.Result, error) {
+	f.lastDB, f.lastSQL, f.lastUser = database, sql, db.UserFrom(ctx)
 	return f.queryResult, f.queryErr
 }
 
@@ -148,8 +149,8 @@ func TestQueryResult(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("error: %s", text(res))
 	}
-	if backend.lastDB != "other" || backend.lastSQL != "SELECT id, note FROM orders" {
-		t.Errorf("backend got %q, %q", backend.lastDB, backend.lastSQL)
+	if backend.lastDB != "other" || backend.lastSQL != "SELECT id, note FROM orders" || backend.lastUser != "local" {
+		t.Errorf("backend got %q, %q, for %q", backend.lastDB, backend.lastSQL, backend.lastUser)
 	}
 
 	var out queryOut

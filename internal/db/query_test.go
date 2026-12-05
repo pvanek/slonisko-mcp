@@ -276,3 +276,39 @@ func TestStatementsCarryTheComment(t *testing.T) {
 		})
 	}
 }
+
+func TestStatementsNameTheUser(t *testing.T) {
+	t.Setenv("PGAPPNAME", "") // the developer's would name the comment
+	d := openTest(t, nil)
+	for user, want := range map[string]string{
+		"corp:alice@corp.example":   "/* slonisko-mcp user=corp:alice@corp.example */ FETCH",
+		"token:Žofie":               "/* slonisko-mcp user=token:Žofie */ FETCH",
+		"x*/ DROP TABLE orders; /*": "/* slonisko-mcp user=x_/ DROP TABLE orders; /_ */ FETCH",
+		"two\nlines":                "/* slonisko-mcp user=twolines */ FETCH",
+	} {
+		ctx := WithUser(testContext(t), user)
+		res, err := d.Query(ctx, "", "SELECT current_query()")
+		if err != nil {
+			t.Fatalf("%q: %v", user, err)
+		}
+		if got := *res.Rows[0][0]; !strings.HasPrefix(got, want) {
+			t.Errorf("user %q: current_query() = %q, want it to start with %q", user, got, want)
+		}
+	}
+	// orders is still there: the name ended no comment.
+	if _, err := d.Query(testContext(t), "", "SELECT count(*) FROM orders"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestCommentSafe(t *testing.T) {
+	long := strings.Repeat("é", 150)
+	if got := commentSafe(long); len([]rune(got)) != maxCommentUser {
+		t.Errorf("%d runes", len([]rune(got)))
+	}
+	for _, s := range []string{"a*/b", "a/*b", "**//**", "/\x00*"} {
+		if got := commentSafe(s); strings.Contains(got, "*/") || strings.Contains(got, "/*") {
+			t.Errorf("commentSafe(%q) = %q", s, got)
+		}
+	}
+}
