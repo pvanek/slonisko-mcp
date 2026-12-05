@@ -43,7 +43,7 @@ func TestReadColumnsFollowsSearchPath(t *testing.T) {
 	d := openTest(t, nil)
 	ctx := testContext(t)
 	err := d.withConn(ctx, "app", func(conn *pgx.Conn) error {
-		catalog, err := readColumns(ctx, conn, []policy.TableName{
+		catalog, err := d.readColumns(ctx, conn, []policy.TableName{
 			{Name: "orders"}, {Schema: "sales", Name: "invoices"},
 			{Name: "invoices"}, {Name: "nonexistent"},
 		})

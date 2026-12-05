@@ -244,3 +244,21 @@ func TestParseBytes(t *testing.T) {
 		t.Error("overflow not detected")
 	}
 }
+
+func TestQueryComment(t *testing.T) {
+	cfg := mustLoad(t, "SLONISKO_MCP_DB_URL="+dbURL, "SLONISKO_MCP_QUERY_COMMENT=product team agents")
+	if cfg.QueryComment != "product team agents" {
+		t.Errorf("QueryComment = %q", cfg.QueryComment)
+	}
+	if cfg := mustLoad(t, "SLONISKO_MCP_DB_URL="+dbURL); cfg.QueryComment != "" {
+		t.Errorf("default QueryComment = %q, want empty for the application name", cfg.QueryComment)
+	}
+	for value, want := range map[string]string{
+		"agents */ DROP TABLE orders; /*": "must not contain */ or /*",
+		"nested /* comment":               "must not contain */ or /*",
+		"two\nlines":                      "control characters",
+		strings.Repeat("x", 201):          "longer than 200",
+	} {
+		mustFail(t, want, "SLONISKO_MCP_DB_URL="+dbURL, "SLONISKO_MCP_QUERY_COMMENT="+value)
+	}
+}

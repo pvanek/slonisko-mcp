@@ -251,3 +251,28 @@ func TestExplain(t *testing.T) {
 	wantRejection(t, err, "Only SELECT")
 	checkPoolClean(t, d)
 }
+
+// Every statement says where it comes from. current_query() is the
+// statement running, which for a query is the FETCH from its cursor.
+func TestStatementsCarryTheComment(t *testing.T) {
+	for name, c := range map[string]struct {
+		comment, pgappname, want string
+	}{
+		"the application name":              {"", "", "/* slonisko-mcp */ FETCH"},
+		"configured":                        {"product team agents", "", "/* product team agents */ FETCH"},
+		"from PGAPPNAME":                    {"", "nightly-report", "/* nightly-report */ FETCH"},
+		"from a PGAPPNAME that would break": {"", "x */ DROP", "/* slonisko-mcp */ FETCH"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("PGAPPNAME", c.pgappname)
+			d := openTest(t, func(cfg *config.Config) { cfg.QueryComment = c.comment })
+			res, err := d.Query(testContext(t), "", "SELECT current_query()")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := *res.Rows[0][0]; !strings.HasPrefix(got, c.want) {
+				t.Errorf("current_query() = %q, want it to start with %q", got, c.want)
+			}
+		})
+	}
+}

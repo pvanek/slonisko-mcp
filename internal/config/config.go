@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Prefix is the prefix of every environment variable the server reads.
@@ -43,6 +44,11 @@ type Config struct {
 	// MaxConnections caps the connections open at once, to all databases
 	// together, so that touching many databases cannot exhaust the server.
 	MaxConnections int
+	// QueryComment goes, as /* QueryComment */, before every statement the
+	// server sends, so they can be told apart in pg_stat_activity, the
+	// server's log and pg_stat_statements. Empty means the connection's
+	// application_name.
+	QueryComment string
 
 	// Authenticators are asked in this order who an HTTP caller is; with
 	// none, HTTP is open, which only a loopback address allows.
@@ -90,6 +96,7 @@ const (
 	envTokens           = Prefix + "TOKENS"
 	envTokensFile       = Prefix + "TOKENS_FILE"
 	envPublicURL        = Prefix + "PUBLIC_URL"
+	envQueryComment     = Prefix + "QUERY_COMMENT"
 	envStatementTimeout = Prefix + "STATEMENT_TIMEOUT"
 	envMaxRows          = Prefix + "MAX_ROWS"
 	envMaxBytes         = Prefix + "MAX_BYTES"
@@ -98,7 +105,7 @@ const (
 
 var known = map[string]bool{
 	envTransport: true, envListen: true, envDatabaseURL: true, envMaxConnections: true, envAuth: true,
-	envTokens: true, envTokensFile: true, envPublicURL: true, envStatementTimeout: true,
+	envTokens: true, envTokensFile: true, envPublicURL: true, envQueryComment: true, envStatementTimeout: true,
 	envMaxRows: true, envMaxBytes: true, envMaxCost: true,
 }
 
@@ -166,6 +173,14 @@ func Load(environ []string, readFile func(string) ([]byte, error)) (Config, erro
 			errs = append(errs, fmt.Errorf("%s: must be positive", envMaxConnections))
 		default:
 			cfg.MaxConnections = n
+		}
+	}
+
+	if s := env[envQueryComment]; s != "" {
+		if err := CheckQueryComment(s); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", envQueryComment, err))
+		} else {
+			cfg.QueryComment = s
 		}
 	}
 
@@ -325,6 +340,25 @@ func isLoopback(hostPort string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// maxQueryComment bounds the comment: it goes with every statement.
+const maxQueryComment = 200
+
+// CheckQueryComment accepts text that can sit inside a /* … */ comment
+// without ending it: no */, and no /* either, as PostgreSQL nests block
+// comments and one more opening would swallow the statement after it. No
+// control characters, so a statement stays one line in a log.
+func CheckQueryComment(s string) error {
+	switch {
+	case strings.Contains(s, "*/") || strings.Contains(s, "/*"):
+		return errors.New("must not contain */ or /*")
+	case strings.ContainsFunc(s, unicode.IsControl):
+		return errors.New("must not contain control characters")
+	case len(s) > maxQueryComment:
+		return fmt.Errorf("longer than %d bytes", maxQueryComment)
+	}
+	return nil
 }
 
 func orDefault(s, def string) string {

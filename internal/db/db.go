@@ -28,6 +28,8 @@ const (
 
 // DB serves every database on one server that its role may connect to.
 type DB struct {
+	// comment goes before every statement sent: "/* … */ ".
+	comment   string
 	base      *pgx.ConnConfig
 	defaultDB string
 	limits    config.Limits
@@ -54,7 +56,17 @@ func Open(cfg config.Config) (*DB, error) {
 		base.RuntimeParams["application_name"] = applicationName
 	}
 
-	d := &DB{base: base, defaultDB: base.Database, limits: cfg.Limits}
+	comment := cfg.QueryComment
+	if comment == "" {
+		// The application name may come from the URL or PGAPPNAME, which
+		// nobody checked for what would end a comment.
+		comment = base.RuntimeParams["application_name"]
+		if config.CheckQueryComment(comment) != nil {
+			comment = applicationName
+		}
+	}
+
+	d := &DB{comment: "/* " + comment + " */ ", base: base, defaultDB: base.Database, limits: cfg.Limits}
 	d.pool = newPool(cfg.MaxConnections, idleTimeout, d.connect)
 
 	ctx, stop := context.WithCancel(context.Background())
@@ -91,13 +103,13 @@ func (d *DB) Databases(ctx context.Context) ([]string, error) {
 
 	var names []string
 	err := d.withConn(ctx, d.defaultDB, func(conn *pgx.Conn) error {
-		rows, err := conn.Query(ctx, `
+		rows, err := conn.Query(ctx, d.sql(`
 			SELECT datname
 			FROM pg_database
 			WHERE datallowconn
 			  AND NOT datistemplate
 			  AND has_database_privilege(datname, 'CONNECT')
-			ORDER BY datname`)
+			ORDER BY datname`))
 		if err != nil {
 			return err
 		}
@@ -109,6 +121,11 @@ func (d *DB) Databases(ctx context.Context) ([]string, error) {
 	}
 	d.list, d.listTime = names, time.Now()
 	return slices.Clone(names), nil
+}
+
+// sql puts the comment that says where a statement comes from before it.
+func (d *DB) sql(statement string) string {
+	return d.comment + statement
 }
 
 // resolve turns a database a tool was given into one to connect to: the

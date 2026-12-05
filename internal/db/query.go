@@ -80,10 +80,10 @@ func (d *DB) Query(ctx context.Context, database, sql string) (*Result, error) {
 	res := &Result{Database: database}
 	err = d.withConn(ctx, database, func(conn *pgx.Conn) error {
 		return d.readOnly(ctx, conn.PgConn(), func(pc *pgconn.PgConn) error {
-			if err := checkColumns(ctx, conn, q); err != nil {
+			if err := d.checkColumns(ctx, conn, q); err != nil {
 				return err
 			}
-			plan, err := explainJSON(ctx, pc, text)
+			plan, err := d.explainJSON(ctx, pc, text)
 			if err != nil {
 				return err
 			}
@@ -91,7 +91,7 @@ func (d *DB) Query(ctx context.Context, database, sql string) (*Result, error) {
 				return err
 			}
 
-			if err := execParams(ctx, pc, declarePrefix, text); err != nil {
+			if err := d.execParams(ctx, pc, declarePrefix, text); err != nil {
 				return err
 			}
 			return d.fetch(ctx, conn, res)
@@ -114,7 +114,7 @@ func (d *DB) fetch(ctx context.Context, conn *pgx.Conn, res *Result) error {
 	defer stop()
 
 	rr := conn.PgConn().ExecParams(fetchCtx,
-		fmt.Sprintf("FETCH FORWARD %d FROM %s", d.limits.MaxRows+1, cursorName),
+		d.sql(fmt.Sprintf("FETCH FORWARD %d FROM %s", d.limits.MaxRows+1, cursorName)),
 		nil, nil, nil, nil)
 
 	for _, f := range rr.FieldDescriptions() {
@@ -184,10 +184,10 @@ func (d *DB) Explain(ctx context.Context, database, sql string) (*Explanation, e
 	ex := &Explanation{Database: database}
 	err = d.withConn(ctx, database, func(conn *pgx.Conn) error {
 		return d.readOnly(ctx, conn.PgConn(), func(pc *pgconn.PgConn) error {
-			if err := checkColumns(ctx, conn, q); err != nil {
+			if err := d.checkColumns(ctx, conn, q); err != nil {
 				return err
 			}
-			plan, err := explainJSON(ctx, pc, text)
+			plan, err := d.explainJSON(ctx, pc, text)
 			if err != nil {
 				return err
 			}
@@ -200,7 +200,7 @@ func (d *DB) Explain(ctx context.Context, database, sql string) (*Explanation, e
 				return err
 			}
 
-			lines, err := readAll(ctx, pc, explainText, text)
+			lines, err := d.readAll(ctx, pc, explainText, text)
 			if err != nil {
 				return err
 			}
@@ -223,10 +223,10 @@ func (d *DB) readOnly(ctx context.Context, pc *pgconn.PgConn, fn func(*pgconn.Pg
 	lockWait := min(maxLockWait, d.limits.StatementTimeout).Milliseconds()
 	// Our own statements, with nothing from outside in them: the simple
 	// protocol is fine here, and saves round trips.
-	setup := fmt.Sprintf("BEGIN READ ONLY;"+
+	setup := d.sql("BEGIN READ ONLY;") + fmt.Sprintf(
 		" SET LOCAL statement_timeout = %d;"+
-		" SET LOCAL lock_timeout = %d;"+
-		" SET LOCAL idle_in_transaction_session_timeout = %d",
+			" SET LOCAL lock_timeout = %d;"+
+			" SET LOCAL idle_in_transaction_session_timeout = %d",
 		timeout, lockWait, timeout)
 	if err := pc.Exec(ctx, setup).Close(); err != nil {
 		return err
@@ -235,7 +235,7 @@ func (d *DB) readOnly(ctx context.Context, pc *pgconn.PgConn, fn func(*pgconn.Pg
 	err := fn(pc)
 
 	if !pc.IsClosed() {
-		if rbErr := pc.Exec(ctx, "ROLLBACK").Close(); err == nil {
+		if rbErr := pc.Exec(ctx, d.sql("ROLLBACK")).Close(); err == nil {
 			err = rbErr
 		}
 	}
@@ -245,13 +245,15 @@ func (d *DB) readOnly(ctx context.Context, pc *pgconn.PgConn, fn func(*pgconn.Pg
 // execParams runs prefix+text through the extended protocol, which, unlike
 // the simple one, refuses more than one statement: a second line of defence
 // behind the parser.
-func execParams(ctx context.Context, pc *pgconn.PgConn, prefix, text string) error {
+func (d *DB) execParams(ctx context.Context, pc *pgconn.PgConn, prefix, text string) error {
+	prefix = d.sql(prefix)
 	_, err := pc.ExecParams(ctx, prefix+text, nil, nil, nil, nil).Close()
 	return withPosition(err, prefix)
 }
 
 // readAll runs prefix+text and returns the first column of every row.
-func readAll(ctx context.Context, pc *pgconn.PgConn, prefix, text string) ([]string, error) {
+func (d *DB) readAll(ctx context.Context, pc *pgconn.PgConn, prefix, text string) ([]string, error) {
+	prefix = d.sql(prefix)
 	rr := pc.ExecParams(ctx, prefix+text, nil, nil, nil, nil)
 	var out []string
 	for rr.NextRow() {
@@ -261,8 +263,8 @@ func readAll(ctx context.Context, pc *pgconn.PgConn, prefix, text string) ([]str
 	return out, withPosition(err, prefix)
 }
 
-func explainJSON(ctx context.Context, pc *pgconn.PgConn, text string) ([]byte, error) {
-	rows, err := readAll(ctx, pc, explainPrefix, text)
+func (d *DB) explainJSON(ctx context.Context, pc *pgconn.PgConn, text string) ([]byte, error) {
+	rows, err := d.readAll(ctx, pc, explainPrefix, text)
 	if err != nil {
 		return nil, err
 	}

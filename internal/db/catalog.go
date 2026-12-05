@@ -25,13 +25,13 @@ WHERE a.attnum > 0 AND NOT a.attisdropped
 ORDER BY a.attnum`
 
 // readColumns reads the columns of the tables a query names.
-func readColumns(ctx context.Context, conn *pgx.Conn, tables []policy.TableName) (policy.MapCatalog, error) {
+func (d *DB) readColumns(ctx context.Context, conn *pgx.Conn, tables []policy.TableName) (policy.MapCatalog, error) {
 	schemas := make([]string, len(tables))
 	names := make([]string, len(tables))
 	for i, t := range tables {
 		schemas[i], names[i] = t.Schema, t.Name
 	}
-	rows, err := conn.Query(ctx, columnsQuery, schemas, names)
+	rows, err := conn.Query(ctx, d.sql(columnsQuery), schemas, names)
 	if err != nil {
 		return nil, err
 	}
@@ -47,11 +47,11 @@ func readColumns(ctx context.Context, conn *pgx.Conn, tables []policy.TableName)
 
 // checkColumns finishes the policy's join check with the catalog, when the
 // check could not decide without it.
-func checkColumns(ctx context.Context, conn *pgx.Conn, q *policy.Query) error {
+func (d *DB) checkColumns(ctx context.Context, conn *pgx.Conn, q *policy.Query) error {
 	if !q.NeedsCatalog() {
 		return nil
 	}
-	catalog, err := readColumns(ctx, conn, q.Tables())
+	catalog, err := d.readColumns(ctx, conn, q.Tables())
 	if err != nil {
 		return err
 	}
