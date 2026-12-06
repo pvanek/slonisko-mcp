@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -297,7 +298,7 @@ func TestOIDCProviderDownEndToEnd(t *testing.T) {
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Errorf("status %d, want 503\n%s", resp.StatusCode, stderr.String())
 	}
-	if !strings.Contains(stderr.String(), `"auth":"corp"`) || !strings.Contains(stderr.String(), "discovering") {
+	if !stderr.waitFor(`"auth":"corp"`, "discovering") {
 		t.Errorf("logs:\n%s", stderr.String())
 	}
 }
@@ -318,4 +319,21 @@ func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+// waitFor reports whether the buffer comes to hold all of want within a few
+// seconds. A process's output reaches the buffer through a goroutine os/exec
+// runs, so a line the process wrote before answering a request may not be
+// there yet when the answer arrives.
+func (b *syncBuffer) waitFor(want ...string) bool {
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		s := b.String()
+		if !slices.ContainsFunc(want, func(w string) bool { return !strings.Contains(s, w) }) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
