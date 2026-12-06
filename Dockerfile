@@ -1,15 +1,15 @@
 # SPDX-FileCopyrightText: 2026 Petr Vanek
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# The server as one static binary on a distroless image: no shell, no
-# package manager, a non-root user. It serves HTTP on port 8080; TLS is left
+# The server as one static binary on an empty image: no shell, no package
+# manager, no libraries, a non-root user. It serves HTTP on port 8080; TLS is left
 # to what stands in front. For stdio, run it with -i and
 # -e SLONISKO_MCP_TRANSPORT=stdio.
 
 # Alpine's musl links statically without complaint, and the SQL parser,
 # being C, needs cgo.
 FROM golang:1.26-alpine AS build
-RUN apk add --no-cache build-base
+RUN apk add --no-cache build-base ca-certificates
 WORKDIR /src
 
 COPY go.mod go.sum ./
@@ -28,12 +28,14 @@ RUN --mount=type=cache,target=/go/pkg/mod \
                 -X github.com/pvanek/slonisko-mcp/internal/version.Version=${VERSION}" \
       -o /out/slonisko-mcp ./cmd/slonisko-mcp
 
-# Distroless static has CA certificates, for TLS to the database, and the
-# nonroot user, and nothing else.
-FROM gcr.io/distroless/static-debian12:nonroot
+# The binary needs only CA certificates, for TLS to the database. The user
+# is numeric because scratch has no /etc/passwd, and osusergo means the
+# binary never looks one up; 65532 is the usual unprivileged "nonroot".
+FROM scratch
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /out/slonisko-mcp /slonisko-mcp
 ENV SLONISKO_MCP_TRANSPORT=http \
     SLONISKO_MCP_LISTEN=0.0.0.0:8080
 EXPOSE 8080
-USER nonroot
+USER 65532:65532
 ENTRYPOINT ["/slonisko-mcp"]

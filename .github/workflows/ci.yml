@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: make image VERSION=ci
+      - run: make docker VERSION=ci
       - run: docker run --rm slonisko-mcp:ci -version
 
   keycloak:

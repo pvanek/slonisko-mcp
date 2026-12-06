@@ -172,10 +172,10 @@ is all a colleague needs.
 ## The container image
 
 ```sh
-make image VERSION=1.0.0      # slonisko-mcp:1.0.0
+make docker VERSION=1.0.0     # slonisko-mcp:1.0.0
 ```
 
-One static binary on a distroless image, about 23 MB, running as a non-root
+One static binary on an empty (`scratch`) image, running as a non-root
 user. It serves HTTP on port 8080 (`SLONISKO_MCP_TRANSPORT=http` and
 `SLONISKO_MCP_LISTEN=0.0.0.0:8080` are preset) and needs only the
 configuration above:
