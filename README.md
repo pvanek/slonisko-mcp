@@ -171,6 +171,17 @@ is all a colleague needs.
 
 ## The container image
 
+Each release is published for amd64 and arm64 as
+`ghcr.io/pvanek/slonisko-mcp:<version>`, also tagged `<major>.<minor>` and
+`sha-<commit>`; there is no `latest`. To check that an image was built from
+this repository by its release workflow:
+
+```sh
+gh attestation verify oci://ghcr.io/pvanek/slonisko-mcp:1.0.0 --owner pvanek
+```
+
+To build one yourself:
+
 ```sh
 make docker VERSION=1.0.0     # slonisko-mcp:1.0.0
 ```

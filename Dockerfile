@@ -32,6 +32,8 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # is numeric because scratch has no /etc/passwd, and osusergo means the
 # binary never looks one up; 65532 is the usual unprivileged "nonroot".
 FROM scratch
+# Links the image on ghcr.io to the repository, and so to its source.
+LABEL org.opencontainers.image.source=https://github.com/pvanek/slonisko-mcp
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /out/slonisko-mcp /slonisko-mcp
 ENV SLONISKO_MCP_TRANSPORT=http \
